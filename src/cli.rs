@@ -25,6 +25,7 @@ use crate::db;
 use crate::fuzzy;
 use crate::indexer;
 use crate::lang;
+use crate::ocr;
 use crate::tess;
 use crate::watch;
 
@@ -208,7 +209,7 @@ struct IndexArgs {
     /// Worker threads; 0 = auto (cpu count).
     #[arg(long)]
     workers: Option<u32>,
-    /// OCR engine: "auto" or "dll" (the Rust core is DLL-only).
+    /// OCR engine: "auto" or "tesseract" ("dll" is a legacy alias).
     #[arg(long)]
     engine: Option<String>,
     /// Word-confidence floor (0-100); words below it are dropped.
@@ -262,7 +263,7 @@ struct WatchArgs {
     /// Worker threads; 0 = auto (half the cpu count).
     #[arg(long)]
     workers: Option<u32>,
-    /// OCR engine: "auto" or "dll" (the Rust core is DLL-only).
+    /// OCR engine: "auto" or "tesseract" ("dll" is a legacy alias).
     #[arg(long)]
     engine: Option<String>,
     /// Word-confidence floor (0-100); words below it are dropped.
@@ -322,67 +323,75 @@ fn run(command: Command, offline: bool) -> anyhow::Result<ExitCode> {
 
 /// Everything an OCR run needs to be true before it starts, checked once.
 ///
-/// `Some(code)` means stop with that exit code and a message already on
-/// stderr. Shared by `index` and `watch` so the two cannot drift into
-/// disagreeing about what a runnable environment is.
+/// `Err(code)` means stop with that exit code and a message already on stderr.
+/// Shared by `index` and `watch` so the two cannot drift into disagreeing about
+/// what a runnable environment is.
 fn preflight(
-    engine: &str,
-    min_conf: Option<f32>,
+    engine_name: &str,
+    min_conf: f32,
     lang: &str,
     explicit_lang: bool,
-) -> Option<ExitCode> {
+) -> Result<&'static dyn ocr::Engine, ExitCode> {
     // `cli` — shelling out to the `tesseract` executable per image — parses but
     // has no implementation here. Accepting it and quietly doing library work
     // instead would misreport what ran, so it is rejected by name.
-    match engine {
-        "auto" | "dll" => {}
+    let engine = match engine_name {
         "cli" => {
             eprintln!(
                 "error: --engine cli (invoking the tesseract executable) is not \
-                 implemented; use \"auto\" or \"dll\"."
+                 implemented; use \"auto\" or \"tesseract\"."
             );
-            return Some(ExitCode::from(EXIT_ENV));
+            return Err(ExitCode::from(EXIT_ENV));
         }
-        other => {
-            eprintln!("error: --engine must be \"auto\" or \"dll\", got {other:?}");
-            return Some(ExitCode::from(EXIT_ENV));
-        }
-    }
+        other => match ocr::engine(other) {
+            Some(engine) => engine,
+            None => {
+                eprintln!("error: --engine must be \"auto\" or \"tesseract\", got {other:?}");
+                return Err(ExitCode::from(EXIT_ENV));
+            }
+        },
+    };
 
-    if let Some(c) = min_conf {
-        if !(0.0..=100.0).contains(&c) {
-            eprintln!("error: --min-conf must be between 0 and 100, got {c}");
-            return Some(ExitCode::from(EXIT_ENV));
-        }
+    if !(0.0..=100.0).contains(&min_conf) {
+        eprintln!("error: --min-conf must be between 0 and 100, got {min_conf}");
+        return Err(ExitCode::from(EXIT_ENV));
     }
-
-    // Without a Tesseract library every image would come back `failed`, and a
-    // run over 20,000 images would take an hour to say so. Check once, up
-    // front, and fail as the environment error it is.
-    if !tess::available() {
+    if min_conf > 0.0 && engine.confidence_support() == ocr::ConfidenceSupport::Unavailable {
         eprintln!(
-            "error: no Tesseract library found. Install Tesseract 5, or set {} \
-             to its path. Run `lq doctor` to see every path that was tried.",
-            tess::LIB_ENV_VAR
+            "error: OCR engine {:?} has no per-word confidence signal; use --min-conf 0",
+            engine.name()
         );
-        return Some(ExitCode::from(EXIT_ENV));
+        return Err(ExitCode::from(EXIT_ENV));
+    }
+
+    if !engine.available() {
+        if engine.name() == "tesseract" {
+            eprintln!(
+                "error: no Tesseract library found. Install Tesseract 5, or set {} \
+                 to its path. Run `lq doctor` to see every path that was tried.",
+                tess::LIB_ENV_VAR
+            );
+        } else {
+            eprintln!("error: OCR engine {:?} is not available", engine.name());
+        }
+        return Err(ExitCode::from(EXIT_ENV));
     }
 
     if let Err(e) = lang::validate(lang) {
         eprintln!("error: {e}");
-        return Some(ExitCode::from(EXIT_ENV));
+        return Err(ExitCode::from(EXIT_ENV));
     }
     if let Some(code) = first_missing_pack(lang) {
         eprintln!(
             "error: language pack `{code}` is not installed. Run `lq lang add {code}`, \
              or `lq lang list` to see what is."
         );
-        return Some(ExitCode::from(EXIT_ENV));
+        return Err(ExitCode::from(EXIT_ENV));
     }
     if !explicit_lang {
         suggest_pack_for_locale();
     }
-    None
+    Ok(engine)
 }
 
 fn cmd_index(cfg: &config::Config, args: IndexArgs) -> anyhow::Result<ExitCode> {
@@ -394,18 +403,19 @@ fn cmd_index(cfg: &config::Config, args: IndexArgs) -> anyhow::Result<ExitCode> 
 
     let effective_engine = args.engine.as_deref().unwrap_or(&cfg.engine);
     let effective_lang = args.lang.clone().unwrap_or_else(|| cfg.languages.clone());
-    if let Some(code) = preflight(
+    let effective_min_conf = args.min_conf.unwrap_or(cfg.min_word_conf);
+    let engine = match preflight(
         effective_engine,
-        args.min_conf,
+        effective_min_conf,
         &effective_lang,
         args.lang.is_some(),
     ) {
-        return Ok(code);
-    }
+        Ok(engine) => engine,
+        Err(code) => return Ok(code),
+    };
 
     let effective_db = args.db_path.unwrap_or_else(|| cfg.default_db.clone());
     let effective_workers = args.workers.unwrap_or(cfg.workers) as usize;
-    let effective_min_conf = args.min_conf.unwrap_or(cfg.min_word_conf);
     // Either flag beats the config default, and `--no-thorough` beats
     // `--thorough`; without it a config `thorough = true` could not be turned
     // off from the command line at all.
@@ -425,6 +435,7 @@ fn cmd_index(cfg: &config::Config, args: IndexArgs) -> anyhow::Result<ExitCode> 
             min_conf: effective_min_conf,
             thorough: effective_thorough,
             thorough_trigger_words: effective_trigger,
+            engine,
             ..Default::default()
         };
         return dry_run_report(&directory, &effective_db, &opts);
@@ -444,7 +455,7 @@ fn cmd_index(cfg: &config::Config, args: IndexArgs) -> anyhow::Result<ExitCode> 
         thorough: effective_thorough,
         thorough_trigger_words: effective_trigger,
         verbose: args.verbose,
-        engine: effective_engine,
+        engine,
         failed_log: args.failed_log.as_deref(),
         progress: Some(&progress),
     };
@@ -557,14 +568,16 @@ fn cmd_watch(cfg: &config::Config, args: WatchArgs) -> anyhow::Result<ExitCode> 
 
     let effective_engine = args.engine.as_deref().unwrap_or(&cfg.engine);
     let effective_lang = args.lang.clone().unwrap_or_else(|| cfg.languages.clone());
-    if let Some(code) = preflight(
+    let effective_min_conf = args.min_conf.unwrap_or(cfg.min_word_conf);
+    let engine = match preflight(
         effective_engine,
-        args.min_conf,
+        effective_min_conf,
         &effective_lang,
         args.lang.is_some(),
     ) {
-        return Ok(code);
-    }
+        Ok(engine) => engine,
+        Err(code) => return Ok(code),
+    };
 
     let effective_db = args.db_path.unwrap_or_else(|| cfg.default_db.clone());
     // Auto means *half* the cores here, not all of them: a watcher runs while
@@ -573,7 +586,6 @@ fn cmd_watch(cfg: &config::Config, args: WatchArgs) -> anyhow::Result<ExitCode> 
         0 => watch::default_workers(),
         n => n,
     };
-    let effective_min_conf = args.min_conf.unwrap_or(cfg.min_word_conf);
     let effective_thorough = if args.no_thorough {
         false
     } else {
@@ -591,7 +603,7 @@ fn cmd_watch(cfg: &config::Config, args: WatchArgs) -> anyhow::Result<ExitCode> 
         thorough: effective_thorough,
         thorough_trigger_words: effective_trigger,
         verbose: args.verbose,
-        engine: effective_engine,
+        engine,
         failed_log: None,
         progress: None,
     };
@@ -1505,26 +1517,28 @@ fn new_progress_bar() -> indicatif::ProgressBar {
 /// Open `path` with the OS default handler. Best-effort: a failure is reported
 /// to stderr but does not change the exit code (the search already succeeded).
 fn open_path(path: &Path) {
-    #[cfg(windows)]
-    let result = std::process::Command::new("cmd")
-        .args(["/C", "start", ""])
-        .arg(path)
-        .spawn()
-        .map(|_| ());
-    #[cfg(target_os = "macos")]
-    let result = std::process::Command::new("open")
-        .arg(path)
-        .spawn()
-        .map(|_| ());
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let result = std::process::Command::new("xdg-open")
-        .arg(path)
-        .spawn()
-        .map(|_| ());
+    let result = open_command(path).spawn().map(|_| ());
 
     if let Err(e) = result {
         eprintln!("Could not open {}: {e}", path.display());
     }
+}
+
+/// Build the platform opener command separately so CI can verify every arm.
+fn open_command(path: &Path) -> std::process::Command {
+    #[cfg(windows)]
+    let mut command = {
+        let mut command = std::process::Command::new("cmd");
+        command.args(["/C", "start", ""]);
+        command
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = std::process::Command::new("open");
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = std::process::Command::new("xdg-open");
+
+    command.arg(path);
+    command
 }
 
 #[cfg(test)]
@@ -1534,6 +1548,30 @@ mod tests {
     use rusqlite::Connection;
 
     const NOW: &str = "2026-08-16T10:00:00Z";
+
+    #[test]
+    fn open_command_uses_the_platform_handler() {
+        let path = Path::new("image with spaces.png");
+        let command = open_command(path);
+        #[cfg(windows)]
+        {
+            assert_eq!(command.get_program(), "cmd");
+            let args: Vec<_> = command.get_args().collect();
+            assert_eq!(args, ["/C", "start", "", "image with spaces.png"]);
+        }
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(command.get_program(), "open");
+            let args: Vec<_> = command.get_args().collect();
+            assert_eq!(args, ["image with spaces.png"]);
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            assert_eq!(command.get_program(), "xdg-open");
+            let args: Vec<_> = command.get_args().collect();
+            assert_eq!(args, ["image with spaces.png"]);
+        }
+    }
 
     #[test]
     fn human_duration_picks_a_unit_a_reader_can_act_on() {

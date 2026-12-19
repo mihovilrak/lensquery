@@ -89,19 +89,26 @@ detection model, and it must never appear in a `--lang` string.
 
 Tesseract is loaded at runtime through `libloading` (see
 [docs/decisions/0005-runtime-dlopen-tesseract.md](docs/decisions/0005-runtime-dlopen-tesseract.md)),
-and today `src/tess.rs` is the only implementation of that seam while
-`src/ocr.rs` owns the image preprocessing and the three-state result.
+and `src/tess.rs` implements the `ocr::Engine` seam while `src/ocr.rs` owns
+image preprocessing and the three-state result. A backend PR should:
 
-A second backend is a wanted contribution, but the first PR should be the
-**seam, not the engine**: propose in an issue what the trait looks like, and
-keep these constraints, which the current code depends on:
+- Implement `ocr::Engine`, add its stable name to `ocr::engine`, and keep
+  `auto` resolving to Tesseract for v0.1.x.
+- Add a feature flag when the backend brings platform APIs, native libraries,
+  models, or large dependencies. A default `cargo install lensquery` must not
+  pull them in.
+- Run the shared fixture and state checks in `tests/ocr_backend.rs`. Add one
+  call to `assert_backend_conformance`; do not fork the assertions into a
+  backend-specific suite.
+
+The seam has four non-negotiable constraints:
 
 - The result stays three-state — text, empty, failed. An engine that cannot
   distinguish "read it, there was nothing" from "could not read it" has to say
   so explicitly rather than guessing.
-- Per-word confidence, or an honest statement that the engine has none.
-  `--min-conf` is a documented, measured trade and silently ignoring it is
-  worse than rejecting it.
+- Return `ConfidenceSupport::Unavailable` when the engine has no per-word
+  confidence. The CLI then rejects a positive `--min-conf` instead of silently
+  ignoring a documented, measured setting.
 - Thread-local engine construction. One engine per worker, not one per image —
   construction costs more than the OCR does.
 - No build-time hard dependency on the new engine. The default build must stay

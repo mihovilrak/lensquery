@@ -16,7 +16,7 @@ const DEFAULT_LANGUAGES: &str = "eng";
 const DEFAULT_WORKERS: u32 = 0;
 const DEFAULT_LIMIT: u32 = 20;
 const DEFAULT_ENGINE: &str = "auto";
-const VALID_ENGINES: [&str; 3] = ["auto", "dll", "cli"];
+const VALID_ENGINES: [&str; 4] = ["auto", "tesseract", "dll", "cli"];
 /// Word-confidence floor applied at index time. Dropping words below 40 lifts
 /// plausible precision ~0.82 -> ~0.92 at negligible findability cost.
 const DEFAULT_MIN_WORD_CONF: f32 = 40.0;
@@ -288,14 +288,14 @@ mod tests {
         let p = dir.join("config.toml");
         std::fs::write(
             &p,
-            "[index]\ndefault_db = \"~/custom/index.db\"\nlanguages = \"eng\"\nworkers = 4\nengine = \"dll\"\nmin_word_conf = 55.5\nthorough = true\n[search]\ndefault_limit = 5\n",
+            "[index]\ndefault_db = \"~/custom/index.db\"\nlanguages = \"eng\"\nworkers = 4\nengine = \"tesseract\"\nmin_word_conf = 55.5\nthorough = true\n[search]\ndefault_limit = 5\n",
         )
         .unwrap();
         let cfg = load(Some(&p)).unwrap();
         assert_eq!(cfg.languages, "eng");
         assert_eq!(cfg.workers, 4);
         assert_eq!(cfg.default_limit, 5);
-        assert_eq!(cfg.engine, "dll");
+        assert_eq!(cfg.engine, "tesseract");
         assert_eq!(cfg.min_word_conf, 55.5);
         assert!(cfg.thorough);
         assert!(

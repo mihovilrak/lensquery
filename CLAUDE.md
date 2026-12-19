@@ -57,6 +57,10 @@ Ordered by how badly breaking them hurts.
   text, `Ocr::Failed` is an image we could not process. "Empty" is a fact about
   the image and stays in the index; "failed" is a fact about the run and gets
   retried. Mapping either to the other loses that distinction permanently.
+- **OCR backends implement `ocr::Engine`.** The indexer receives the selected
+  trait object and never switches on backend names. An engine without per-word
+  confidence reports `ConfidenceSupport::Unavailable`; it must not silently
+  ignore `--min-conf`.
 - **WAL is set on every `db::connect()`**, not once at creation. A database
   opened by an older build, copied from elsewhere, or restored from a backup
   otherwise runs in rollback-journal mode and blocks readers during indexing.

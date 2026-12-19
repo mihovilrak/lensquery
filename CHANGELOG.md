@@ -18,7 +18,13 @@ directory of images, in one binary.
 
 ### Added
 
-- `lq watch <dir>` — index changes as they happen instead of rebuilding.
+- A public `ocr::Engine` backend trait, with explicit three-state results,
+  layout intent, word-confidence capability, availability, and per-thread
+  shutdown. Tesseract is the v0.1.0 default behind `auto`; `--engine
+  tesseract` selects it explicitly, and the shared conformance gate runs every
+  synthetic fixture plus empty and failed-image cases.
+
+- `lq watch <dir>` - index changes as they happen instead of rebuilding.
   Filesystem events are debounced over a quiet period (`--debounce`, default
   3 s, forced out after 60 s so a continuous burst still makes progress) and
   the resulting batch goes to the same `index_paths` call `lq index` uses, so
@@ -83,8 +89,11 @@ directory of images, in one binary.
   own term dictionary, keeps what is within a small edit distance of the typed
   word, and searches for that too, with the confusions OCR actually makes (`1`
   for `l`, `rn` for `m`) folded out for free. The budget scales with word
-  length and `--fuzzy-distance N` overrides it. Exact hits always rank above
-  corrections, and a quoted phrase is never widened. `--substring` is the
+  length and `--fuzzy-distance N` overrides it. An exact hit is returned
+  without widening; a miss uses the single nearest correction, preferring the
+  rarer term on a tie. This corpus-gated policy scored 0.691 findability and
+  0.786 retrieval precision, versus the rejected broad expansion's 0.102
+  precision. A quoted phrase is never widened. `--substring` is the
   trigram index — `nvoi` finds `invoice` from the middle of the word, which no
   edit distance will do. See
   [docs/decisions/0007-fuzzy-vocabulary-walk.md](docs/decisions/0007-fuzzy-vocabulary-walk.md).
@@ -109,6 +118,14 @@ directory of images, in one binary.
 - Two installed binaries, `lq` and `lensquery`, for the `$PATH` collision with
   the unrelated `lq` crate. See
   [docs/decisions/0004-crate-name-lensquery.md](docs/decisions/0004-crate-name-lensquery.md).
+
+### Fixed
+
+- Grayscale scratch buffers are cleared on non-AVX2 targets before scalar
+  conversion. The stale prefix was exposed by the Apple Silicon CI runner.
+- Watch-mode index containment canonicalizes the watched root internally, so
+  temporary-directory aliases and user spelling cannot bypass the feedback-loop
+  guard.
 
 ### Known limitations
 

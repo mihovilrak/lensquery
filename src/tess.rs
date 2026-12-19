@@ -36,6 +36,50 @@ pub const PSM_SPARSE: c_int = 11;
 /// [`crate::ocr`]'s opt-in thorough mode, where a page that came back nearly
 /// empty is worth re-reading under the opposite assumption.
 pub const PSM_UNIFORM_BLOCK: c_int = 6;
+
+/// Tesseract implementation of the public OCR backend boundary.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TesseractEngine;
+
+/// Process-wide backend descriptor; recognition state remains thread-local.
+pub static TESSERACT_ENGINE: TesseractEngine = TesseractEngine;
+
+impl crate::ocr::Engine for TesseractEngine {
+    fn name(&self) -> &'static str {
+        "tesseract"
+    }
+
+    fn available(&self) -> bool {
+        available()
+    }
+
+    fn confidence_support(&self) -> crate::ocr::ConfidenceSupport {
+        crate::ocr::ConfidenceSupport::PerWord
+    }
+
+    fn recognize(&self, input: crate::ocr::RecognitionInput<'_>) -> crate::ocr::Ocr {
+        let psm = match input.layout {
+            crate::ocr::Layout::Sparse => PSM_SPARSE,
+            crate::ocr::Layout::UniformBlock => PSM_UNIFORM_BLOCK,
+        };
+        match recognize(
+            input.pixels,
+            input.width,
+            input.height,
+            input.languages,
+            input.min_conf,
+            psm,
+        ) {
+            Some(text) if text.trim().is_empty() => crate::ocr::Ocr::Empty,
+            Some(text) => crate::ocr::Ocr::Text(text),
+            None => crate::ocr::Ocr::Failed,
+        }
+    }
+
+    fn shutdown(&self) {
+        shutdown();
+    }
+}
 const SOURCE_DPI: c_int = 300;
 /// Tesseract's own parameter naming the file its `tprintf` diagnostics go to.
 const DEBUG_FILE_VAR: &CStr = c"debug_file";

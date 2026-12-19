@@ -287,6 +287,7 @@ fn apply(
 /// loop, which is a feedback loop even though the extension filter would drop
 /// it today: the guard is against the design, not against one filename.
 fn index_inside(root: &Path, db_path: &Path) -> bool {
+    let root = indexer::resolve_root(root);
     let dir = db_path.parent().unwrap_or(Path::new("."));
     let dir = std::fs::canonicalize(dir)
         .map(strip_verbatim)

@@ -1,8 +1,8 @@
 //! Directory walking and multi-threaded OCR fan-out.
 //!
-//! One process with a worker-thread pool. Each thread owns a thread-local
-//! `TessBaseAPI` ([`crate::tess`]) that it reuses across images, because
-//! creating an engine costs more than OCRing an image with it. Workers push
+//! One process with a worker-thread pool. Each thread owns backend-specific
+//! state that it reuses across images, because creating an OCR engine costs
+//! more than OCRing an image with it. Workers push
 //! batch results over a channel to a **single writer thread** that owns the
 //! `rusqlite::Connection` — WAL allows exactly one writer — and commits one
 //! transaction per batch.
@@ -29,7 +29,7 @@ use rusqlite::Connection;
 
 use crate::db::{self, DbError};
 use crate::models::IndexStats;
-use crate::ocr::{self, Ocr};
+use crate::ocr::{self, Engine, Ocr};
 
 /// Image extensions we index (lower-cased, no leading dot).
 const SUPPORTED_EXTS: [&str; 8] = ["jpg", "jpeg", "png", "webp", "gif", "bmp", "tiff", "tif"];
@@ -64,7 +64,7 @@ type ProgressFn<'a> = &'a (dyn Fn(Progress) + Sync);
 pub struct IndexOptions<'a> {
     /// Re-OCR every file even when the stored `mtime` still matches.
     pub full_reindex: bool,
-    /// Tesseract language string, handed straight to `ocr::extract_text`.
+    /// Backend language string, handed straight to the OCR engine.
     pub lang: &'a str,
     /// Worker threads; `0` → `available_parallelism()`.
     pub workers: usize,
@@ -77,9 +77,8 @@ pub struct IndexOptions<'a> {
     pub thorough_trigger_words: usize,
     /// Accepted for CLI-surface parity; there is no logging layer yet.
     pub verbose: bool,
-    /// Accepted for CLI-surface parity and forward compatibility. The runtime
-    /// `dlopen`ed library is the only engine, so this is currently ignored.
-    pub engine: &'a str,
+    /// OCR backend selected by the CLI or library caller.
+    pub engine: &'a dyn Engine,
     /// When set, every failed image is appended here as `path\treason`. A run
     /// over tens of thousands of images reports failures as a bare count
     /// otherwise, which is not actionable.
@@ -98,7 +97,7 @@ impl Default for IndexOptions<'_> {
             thorough: false,
             thorough_trigger_words: ocr::DEFAULT_THOROUGH_TRIGGER_WORDS,
             verbose: false,
-            engine: "auto",
+            engine: ocr::default_engine(),
             failed_log: None,
             progress: None,
         }
@@ -293,6 +292,7 @@ pub fn sample_seconds_per_image(sample: &[PathBuf], opts: &IndexOptions<'_>) -> 
     for (i, path) in sample.iter().enumerate() {
         let started = Instant::now();
         let result = ocr_one(
+            opts.engine,
             path,
             0.0,
             opts.lang,
@@ -314,7 +314,7 @@ pub fn sample_seconds_per_image(sample: &[PathBuf], opts: &IndexOptions<'_>) -> 
             break;
         }
     }
-    crate::tess::shutdown();
+    opts.engine.shutdown();
     (measured > 0).then(|| (total / f64::from(measured), measured))
 }
 
@@ -481,7 +481,7 @@ fn run_pool(
     let batches_ref = &batches;
     let cursor_ref = &cursor;
     let progress = opts.progress;
-    let (lang, min_conf, thorough) = (opts.lang, opts.min_conf, opts.thorough);
+    let (engine, lang, min_conf, thorough) = (opts.engine, opts.lang, opts.min_conf, opts.thorough);
     let trigger = opts.thorough_trigger_words;
 
     thread::scope(|scope| {
@@ -505,14 +505,16 @@ fn run_pool(
                     let batch = &batches_ref[i];
                     let mut out: BatchResult = Vec::with_capacity(batch.len());
                     for (path, mtime) in batch {
-                        out.push(ocr_one(path, *mtime, lang, min_conf, thorough, trigger));
+                        out.push(ocr_one(
+                            engine, path, *mtime, lang, min_conf, thorough, trigger,
+                        ));
                     }
                     // A disconnected writer (it errored out) ends the worker.
                     if tx.send(out).is_err() {
                         break;
                     }
                 }
-                crate::tess::shutdown();
+                engine.shutdown();
             });
         }
         // Drop our sender so the writer's `recv` ends once all workers finish.
@@ -530,17 +532,18 @@ fn run_pool(
 
 /// OCR one image, containing any panic to that image.
 ///
-/// `ocr::extract_text` is documented never to panic, and a panic crossing the
-/// FFI boundary from Tesseract itself would be undefined behaviour this cannot
-/// help with. What it does catch is everything on our side of the boundary —
+/// The OCR pipeline is documented never to panic, and a panic crossing an FFI
+/// boundary from a backend itself would be undefined behaviour this cannot help
+/// with. What it does catch is everything on our side of the boundary -
 /// an allocation failure or an arithmetic edge in a decoder, on one file out of
 /// tens of thousands — which without this kills the worker thread and, at 20k
 /// images, several hours of committed-but-unfinished work. A caught panic is
 /// just another failed image.
 ///
 /// Requires unwinding panics; the release profile therefore sets
-/// `panic = "unwind"` (see `rust/Cargo.toml`).
+/// `panic = "unwind"` (see `Cargo.toml`).
 fn ocr_one(
+    engine: &dyn Engine,
     path: &Path,
     mtime: f64,
     lang: &str,
@@ -549,7 +552,14 @@ fn ocr_one(
     thorough_trigger_words: usize,
 ) -> ImageResult {
     let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        ocr::extract_text(path, lang, min_conf, thorough, thorough_trigger_words)
+        ocr::extract_text_with_engine(
+            engine,
+            path,
+            lang,
+            min_conf,
+            thorough,
+            thorough_trigger_words,
+        )
     }));
     let (ocr, reason) = match caught {
         Ok(Ocr::Failed) => (Ocr::Failed, "decode or engine failure"),
@@ -1131,6 +1141,7 @@ mod tests {
         std::fs::write(&bogus, b"not an image").unwrap();
 
         let result = ocr_one(
+            ocr::default_engine(),
             &bogus,
             1.0,
             "eng",
@@ -1205,7 +1216,14 @@ mod tests {
         };
         commit_row(&db_path, &key("a.png"), 0.0); // unchanged
         commit_row(&db_path, &key("b.png"), 500.0); // touched since
-        commit_row(&db_path, &dir.join("deleted.png"), 0.0); // gone from disk
+        write_png(&dir.join("deleted.png"));
+        let deleted = discover(&resolve_root(&dir))
+            .into_iter()
+            .find(|(path, _)| path.file_name().unwrap() == "deleted.png")
+            .map(|(path, _)| path)
+            .unwrap();
+        commit_row(&db_path, &deleted, 0.0);
+        std::fs::remove_file(deleted).unwrap();
 
         let plan = dry_run(&dir, &db_path).unwrap();
 

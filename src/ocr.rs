@@ -1,7 +1,9 @@
 //! Image preprocessing and the OCR entry point.
 //!
 //! `extract_text` decodes an image, runs it through the preprocess pipeline
-//! below, and OCRs it on the persistent in-process engine ([`crate::tess`]).
+//! below, and hands the resulting pixels to an [`Engine`]. Tesseract is the
+//! default backend; the trait keeps preprocessing, indexing, and result
+//! semantics independent of any one recognizer.
 //!
 //! **Do not chase resampling parity with other imaging libraries.** Resizing
 //! filters differ between implementations by a few least-significant bits, and
@@ -32,6 +34,77 @@ pub enum Ocr {
     Text(String),
     Empty,
     Failed,
+}
+
+/// Layout assumption requested from an OCR backend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Layout {
+    /// Text may be sparse and independently positioned around the image.
+    Sparse,
+    /// Treat the image as one uniform block of text.
+    UniformBlock,
+}
+
+/// Whether an OCR backend can apply a per-word confidence floor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfidenceSupport {
+    /// The backend filters individual words against `RecognitionInput::min_conf`.
+    PerWord,
+    /// The backend exposes no comparable word-level confidence signal.
+    Unavailable,
+}
+
+/// One preprocessed grayscale image passed to an OCR backend.
+#[derive(Debug, Clone, Copy)]
+pub struct RecognitionInput<'a> {
+    /// Row-major, eight-bit grayscale pixels.
+    pub pixels: &'a [u8],
+    pub width: i32,
+    pub height: i32,
+    /// Backend language specification. Tesseract uses `+`-separated codes.
+    pub languages: &'a str,
+    /// Per-word confidence floor in the inclusive range 0-100.
+    pub min_conf: f32,
+    pub layout: Layout,
+}
+
+/// OCR backend boundary.
+///
+/// Implementations must preserve all three [`Ocr`] states. In particular,
+/// `Empty` means recognition succeeded and found no text, while `Failed` means
+/// the image must be retried on a later run. Backends are shared between worker
+/// threads and should keep expensive per-thread state in thread-local storage.
+pub trait Engine: Sync {
+    /// Stable CLI/config name for this backend.
+    fn name(&self) -> &'static str;
+
+    /// Whether the backend can recognize an image on this machine.
+    fn available(&self) -> bool;
+
+    /// How this backend handles `RecognitionInput::min_conf`.
+    fn confidence_support(&self) -> ConfidenceSupport;
+
+    /// Recognize one already-preprocessed image.
+    fn recognize(&self, input: RecognitionInput<'_>) -> Ocr;
+
+    /// Release state owned by the calling worker thread.
+    fn shutdown(&self) {}
+}
+
+/// Resolve a CLI/config engine name.
+///
+/// `auto` selects Tesseract on every platform for v0.1.0. `dll` remains an
+/// accepted alias for configurations written before the backend trait existed.
+pub fn engine(name: &str) -> Option<&'static dyn Engine> {
+    match name {
+        "auto" | "tesseract" | "dll" => Some(&crate::tess::TESSERACT_ENGINE),
+        _ => None,
+    }
+}
+
+/// The backend used by the compatibility entry points and default options.
+pub fn default_engine() -> &'static dyn Engine {
+    &crate::tess::TESSERACT_ENGINE
 }
 
 /// Upscale below this width (Tesseract reads small text poorly).
@@ -172,6 +245,12 @@ fn rgb_to_luma_pillow_into(img: &RgbImage, out: &mut Vec<u8>) {
 /// The reference implementation, and the fallback when there is no AVX2.
 /// Appends one luma byte per RGB triple in `src` to `out`.
 fn luma_scalar(src: &[u8], out: &mut Vec<u8>) {
+    out.clear();
+    luma_scalar_append(src, out);
+}
+
+/// Append scalar luma values without clearing an already-vectorized prefix.
+fn luma_scalar_append(src: &[u8], out: &mut Vec<u8>) {
     out.reserve(src.len() / 3);
     out.extend(src.as_chunks::<3>().0.iter().map(|px| {
         let r = px[0] as u32;
@@ -264,7 +343,7 @@ unsafe fn luma_avx2(src: &[u8], out: &mut Vec<u8>) {
     }
     // SAFETY: `done` bytes were just written into the reserved capacity.
     out.set_len(done);
-    luma_scalar(&src[off..pixels * 3], out);
+    luma_scalar_append(&src[off..pixels * 3], out);
 }
 
 /// Collapse all runs of ASCII/Unicode whitespace to single spaces and trim.
@@ -347,7 +426,34 @@ pub fn extract_text(
     thorough: bool,
     thorough_trigger_words: usize,
 ) -> Ocr {
-    extract_text_timed(image_path, lang, min_conf, thorough, thorough_trigger_words).0
+    extract_text_with_engine(
+        default_engine(),
+        image_path,
+        lang,
+        min_conf,
+        thorough,
+        thorough_trigger_words,
+    )
+}
+
+/// [`extract_text`] using an explicitly selected backend.
+pub fn extract_text_with_engine(
+    engine: &dyn Engine,
+    image_path: &Path,
+    lang: &str,
+    min_conf: f32,
+    thorough: bool,
+    thorough_trigger_words: usize,
+) -> Ocr {
+    extract_text_timed_with_engine(
+        engine,
+        image_path,
+        lang,
+        min_conf,
+        thorough,
+        thorough_trigger_words,
+    )
+    .0
 }
 
 /// Whether the thorough second arm should run for a given primary result.
@@ -386,6 +492,25 @@ pub fn extract_text_timed(
     thorough: bool,
     thorough_trigger_words: usize,
 ) -> (Ocr, StageTimings) {
+    extract_text_timed_with_engine(
+        default_engine(),
+        image_path,
+        lang,
+        min_conf,
+        thorough,
+        thorough_trigger_words,
+    )
+}
+
+/// [`extract_text_timed`] using an explicitly selected backend.
+pub fn extract_text_timed_with_engine(
+    engine: &dyn Engine,
+    image_path: &Path,
+    lang: &str,
+    min_conf: f32,
+    thorough: bool,
+    thorough_trigger_words: usize,
+) -> (Ocr, StageTimings) {
     let mut t = StageTimings::default();
     let t0 = std::time::Instant::now();
     let img = match image::ImageReader::open(image_path).and_then(|r| r.with_guessed_format()) {
@@ -408,21 +533,33 @@ pub fn extract_text_timed(
         t.preprocess = (t2 - t1).as_secs_f64();
 
         let (w, h) = (width as i32, height as i32);
-        let primary =
-            match crate::tess::recognize(&data, w, h, lang, min_conf, crate::tess::PSM_SPARSE) {
-                Some(raw) => normalize_whitespace(&raw),
-                None => {
-                    t.recognize = t2.elapsed().as_secs_f64();
-                    return (Ocr::Failed, t);
-                }
-            };
+        let primary = match engine.recognize(RecognitionInput {
+            pixels: &data,
+            width: w,
+            height: h,
+            languages: lang,
+            min_conf,
+            layout: Layout::Sparse,
+        }) {
+            Ocr::Text(raw) => normalize_whitespace(&raw),
+            Ocr::Empty => String::new(),
+            Ocr::Failed => {
+                t.recognize = t2.elapsed().as_secs_f64();
+                return (Ocr::Failed, t);
+            }
+        };
 
         let mut text = primary;
         if second_arm_wanted(&text, thorough, thorough_trigger_words) {
             // A failed second arm is not a failed image: keep the primary result.
-            if let Some(raw) =
-                crate::tess::recognize(&data, w, h, lang, min_conf, crate::tess::PSM_UNIFORM_BLOCK)
-            {
+            if let Ocr::Text(raw) = engine.recognize(RecognitionInput {
+                pixels: &data,
+                width: w,
+                height: h,
+                languages: lang,
+                min_conf,
+                layout: Layout::UniformBlock,
+            }) {
                 text = union_words(&text, &normalize_whitespace(&raw));
             }
         }
@@ -440,6 +577,26 @@ pub fn extract_text_timed(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct FixedEngine(Ocr);
+
+    impl Engine for FixedEngine {
+        fn name(&self) -> &'static str {
+            "fixed"
+        }
+
+        fn available(&self) -> bool {
+            true
+        }
+
+        fn confidence_support(&self) -> ConfidenceSupport {
+            ConfidenceSupport::Unavailable
+        }
+
+        fn recognize(&self, _input: RecognitionInput<'_>) -> Ocr {
+            self.0.clone()
+        }
+    }
 
     /// `rgb_to_luma_pillow_into` as a plain function, for tests.
     fn rgb_to_luma_pillow(img: &RgbImage) -> Vec<u8> {
@@ -510,6 +667,10 @@ mod tests {
         assert_eq!(buf, vec![255, 0]);
         rgb_to_luma_pillow_into(&b, &mut buf);
         assert_eq!(buf, vec![128]);
+
+        buf.extend_from_slice(&[7, 8, 9]);
+        luma_scalar(&[255, 255, 255], &mut buf);
+        assert_eq!(buf, vec![255]);
     }
 
     #[test]
@@ -572,6 +733,39 @@ mod tests {
         assert_eq!(limits.max_image_width, Some(MAX_DECODE_DIMENSION));
         assert_eq!(limits.max_image_height, Some(MAX_DECODE_DIMENSION));
         assert_eq!(limits.max_alloc, Some(MAX_DECODE_ALLOC));
+    }
+
+    #[test]
+    fn backend_results_keep_all_three_ocr_states_distinct() {
+        let path = Path::new("tests/fixtures/hello_world.png");
+        let run = |result| {
+            extract_text_with_engine(
+                &FixedEngine(result),
+                path,
+                "eng",
+                0.0,
+                false,
+                DEFAULT_THOROUGH_TRIGGER_WORDS,
+            )
+        };
+
+        assert_eq!(
+            run(Ocr::Text("  backend\ntext  ".to_string())),
+            Ocr::Text("backend text".to_string())
+        );
+        assert_eq!(run(Ocr::Empty), Ocr::Empty);
+        assert_eq!(run(Ocr::Failed), Ocr::Failed);
+    }
+
+    #[test]
+    fn engine_names_resolve_without_silent_fallback() {
+        for name in ["auto", "tesseract", "dll"] {
+            let backend = engine(name).expect("known engine");
+            assert_eq!(backend.name(), "tesseract");
+            assert_eq!(backend.confidence_support(), ConfidenceSupport::PerWord);
+        }
+        assert!(engine("cli").is_none());
+        assert!(engine("unknown").is_none());
     }
 
     #[test]

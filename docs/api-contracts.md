@@ -202,12 +202,14 @@ Six separate search entry points rather than `snippet: bool` parameters: Rust
 has no default arguments, and most callers want the cheap form and would
 otherwise all carry a bare `false` at the call site.
 
-`search_substring*` is what `search_fuzzy*` used to be — the trigram table,
+`search_substring*` is what `search_fuzzy*` used to be - the trigram table,
 renamed when `--fuzzy` became typo tolerance. `search_fuzzy*` now runs the
 vocabulary walk described in
 [0007-fuzzy-vocabulary-walk.md](decisions/0007-fuzzy-vocabulary-walk.md):
 `max_distance` of `None` takes the length-scaled default, `Some(0)` makes it a
-plain `search_standard*`.
+plain `search_standard*`. An exact hit is returned without widening. On a miss,
+each query word contributes at most one correction from the nearest distance
+tier; equal-distance candidates are ordered rarest first.
 
 **Every public entry point calls `build_fts5_query` exactly once**, and the
 private `search` behind them takes text that is *already* sanitized. Fuzzy
@@ -340,11 +342,39 @@ forever or permanently hides failures.
 ### Functions
 
 ```rust
+pub enum Layout { Sparse, UniformBlock }
+pub enum ConfidenceSupport { PerWord, Unavailable }
+pub struct RecognitionInput<'a> {
+    pub pixels: &'a [u8],
+    pub width: i32,
+    pub height: i32,
+    pub languages: &'a str,
+    pub min_conf: f32,
+    pub layout: Layout,
+}
+pub trait Engine: Sync {
+    fn name(&self) -> &'static str;
+    fn available(&self) -> bool;
+    fn confidence_support(&self) -> ConfidenceSupport;
+    fn recognize(&self, input: RecognitionInput<'_>) -> Ocr;
+    fn shutdown(&self) {}
+}
+
+pub fn engine(name: &str) -> Option<&'static dyn Engine>;
+pub fn default_engine() -> &'static dyn Engine;
+
 pub fn extract_text(image_path: &Path, lang: &str, min_conf: f32,
                     thorough: bool, thorough_trigger_words: usize) -> Ocr;
+pub fn extract_text_with_engine(engine: &dyn Engine, image_path: &Path,
+                    lang: &str, min_conf: f32, thorough: bool,
+                    thorough_trigger_words: usize) -> Ocr;
 
 pub fn extract_text_timed(image_path: &Path, lang: &str, min_conf: f32,
                           thorough: bool, thorough_trigger_words: usize)
+    -> (Ocr, StageTimings);
+pub fn extract_text_timed_with_engine(engine: &dyn Engine, image_path: &Path,
+                          lang: &str, min_conf: f32, thorough: bool,
+                          thorough_trigger_words: usize)
     -> (Ocr, StageTimings);
 
 pub struct StageTimings { pub decode: f64, pub preprocess: f64, pub recognize: f64 }
@@ -353,8 +383,19 @@ impl StageTimings { pub fn total(&self) -> f64 }
 pub const DEFAULT_THOROUGH_TRIGGER_WORDS: usize = 3;
 ```
 
-`extract_text_timed` is the real implementation and the one the indexer runs in
-production; `extract_text` is a thin wrapper. Four `Instant::now()` calls
+`Engine` is the backend boundary. Implementations are shared between workers,
+keep expensive handles thread-local, and must return all three `Ocr` states
+honestly. `confidence_support()` is explicit because not every recognizer has a
+word-level score comparable to Tesseract's; the CLI refuses a positive
+`--min-conf` for `Unavailable` rather than silently ignoring the setting.
+
+`engine("auto")`, `engine("tesseract")`, and the legacy `engine("dll")` alias
+all select Tesseract in v0.1.0. Unknown names and the unimplemented `cli`
+backend return `None`; selection never silently falls back.
+
+`extract_text_timed_with_engine` is the real implementation and the one the
+indexer runs in production; the other three entry points are thin wrappers.
+Four `Instant::now()` calls
 against a ~250 ms image are unmeasurable, and keeping two copies of the
 pipeline would let them drift.
 
@@ -400,6 +441,8 @@ failing to start. See
 pub const PSM_SPARSE: c_int = 11;
 pub const PSM_UNIFORM_BLOCK: c_int = 6;
 pub const LIB_ENV_VAR: &str = "LENSQUERY_TESSERACT_LIB";
+pub struct TesseractEngine;
+pub static TESSERACT_ENGINE: TesseractEngine;
 
 pub struct Attempt { pub path: PathBuf, pub outcome: Outcome }
 pub enum Outcome {
@@ -496,7 +539,7 @@ pub struct IndexOptions<'a> {
     pub thorough: bool,
     pub thorough_trigger_words: usize,
     pub verbose: bool,
-    pub engine: &'a str,          // accepted for CLI parity; currently ignored
+    pub engine: &'a dyn ocr::Engine,
     pub failed_log: Option<&'a Path>,
     pub progress: Option<&'a (dyn Fn(Progress) + Sync)>,
 }
@@ -680,7 +723,7 @@ Default config path is `~/.lensquery/config.toml`; default database is
 | `default_db` | `~/.lensquery/index.db` | `[index] db` |
 | `languages` | `eng` | `[index] languages` |
 | `workers` | `0` (auto) | `[index] workers` |
-| `engine` | `auto` (`auto`/`dll`/`cli`) | `[index] engine` |
+| `engine` | `auto` (`auto`/`tesseract`; `dll` legacy alias) | `[index] engine` |
 | `min_word_conf` | `40.0` | `[index] min_word_conf` |
 | `thorough` | `false` | `[index] thorough` |
 | `thorough_trigger_words` | `3` | `[index] thorough_trigger_words` |
@@ -805,11 +848,11 @@ else in `lq` opens a socket, and `serve` speaks stdin/stdout, not TCP.
 
 ```
 lq index <DIRECTORY> [--db PATH] [--full-reindex] [--lang STR] [--workers N]
-                     [--engine auto|dll] [--min-conf 0-100]
+                     [--engine auto|tesseract] [--min-conf 0-100]
                      [--thorough | --no-thorough] [--thorough-trigger-words N]
                      [--failed-log PATH] [-v]
 lq watch <DIRECTORY> [--db PATH] [--lang STR] [--workers N] [--debounce SECS]
-                     [--engine auto|dll] [--min-conf 0-100]
+                     [--engine auto|tesseract] [--min-conf 0-100]
                      [--thorough | --no-thorough] [--thorough-trigger-words N] [-v]
 lq search <QUERY> [--db PATH] [--limit N] [--open] [--fuzzy]
                   [--fuzzy-distance N] [--substring]
@@ -834,15 +877,17 @@ error.
 `--no-thorough` beats `--thorough` if both are given; without it a config
 `thorough = true` could not be turned off from the command line at all.
 
+`--engine auto` resolves to Tesseract on every platform in v0.1.0.
 `--engine cli` (shelling out to the `tesseract` executable per image) parses but
-is **rejected by name** with exit 2. Accepting it and quietly doing library work
-instead would misreport what ran.
+is **rejected by name** with exit 2. Accepting an unknown or unavailable backend
+and quietly doing Tesseract work instead would misreport what ran.
 
-`lq index` and `lq watch` check `tess::available()` up front and fail with exit
-2 if no library loaded. Without that check, every image would come back failed
-and a run over 20,000 images would take an hour to say so. Both go through one
-`preflight` function, so the two cannot drift into disagreeing about what a
-runnable environment is.
+`lq index` and `lq watch` check the selected `Engine::available()` up front and
+fail with exit 2 when it cannot run. Without that check, every image would come
+back failed and a run over 20,000 images would take an hour to say so. Both go
+through one `preflight` function, so the two cannot drift into disagreeing
+about what a runnable environment is. A backend reporting
+`ConfidenceSupport::Unavailable` also rejects a positive `--min-conf`.
 
 `lq watch --debounce` accepts 0.1-300 seconds; anything else is exit 2. `lq
 watch` refuses to start if `--db` resolves inside the watched directory, also

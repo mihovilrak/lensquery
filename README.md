@@ -126,7 +126,8 @@ lq index ~/Pictures --failed-log failed.txt
 | `--dry-run` | off | Print the counts and an estimated time, then exit without writing |
 | `--lang` | `eng` | Tesseract language string |
 | `--workers` | 0 (auto) | Parallel OCR workers; 0 picks the pool size for you |
-| `--min-conf` | 40 | Word-confidence floor, 0–100. Words below it are dropped; `0` keeps everything |
+| `--engine` | `auto` | OCR backend; `auto` selects `tesseract` in v0.1.0 |
+| `--min-conf` | 40 | Word-confidence floor, 0-100. Words below it are dropped; `0` keeps everything |
 | `--thorough` | off | Re-read near-empty images with a second segmentation mode |
 | `--no-thorough` | — | Force it off even if the config file turns it on |
 | `--thorough-trigger-words` | 3 | Word count at or below which `--thorough` re-reads a page |
@@ -247,15 +248,19 @@ $ lq search "deployment"
 **Two different kinds of approximate.** They answer different questions and
 clap will not let you ask both at once.
 
-`--fuzzy` is typo tolerance. It walks the index's own term dictionary, keeps
-the words within a small edit distance of what you typed, and searches for
-those as well — so `"invioce"` finds `"invoice"`. The budget scales with word
-length (nothing under 4 characters, one edit up to 6, two above that) and
+`--fuzzy` is typo tolerance. When an exact search misses, it walks the index's
+own term dictionary, selects the nearest correction, and searches again - so
+`"invioce"` finds `"invoice"`. An exact hit is returned unchanged rather than
+padded with approximate matches. The budget scales with word length (nothing
+under 4 characters, one edit up to 6, two above that) and
 `--fuzzy-distance N` overrides it; `0` turns the widening off entirely.
 Confusions OCR actually makes are free on top of that budget: `1` for `l`, `0`
 for `o`, `rn` for `m`, so a scan that came out `1nvo1ce` is still one word away
-from `invoice` rather than three. A quoted `"phrase"` is never widened — asking
+from `invoice` rather than three. A quoted `"phrase"` is never widened - asking
 for exact words in an exact order is the one case where guessing is wrong.
+On the 149-image labelled corpus this raised retrieval findability from 0.626
+for substring search to 0.691, at 0.786 result precision (1,556 queries, limit
+20). The full methodology is in [docs/benchmarks.md](docs/benchmarks.md).
 [docs/decisions/0007-fuzzy-vocabulary-walk.md](docs/decisions/0007-fuzzy-vocabulary-walk.md)
 has the design.
 
@@ -368,7 +373,7 @@ which beats the built-in defaults.
 default_db = "~/.lensquery/index.db"
 languages = "eng"
 workers = 0                 # 0 = auto
-engine = "dll"
+engine = "auto"                 # or "tesseract"
 min_word_conf = 40          # see --min-conf
 thorough = false
 thorough_trigger_words = 3

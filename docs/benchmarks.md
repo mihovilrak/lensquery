@@ -170,6 +170,35 @@ Two consequences worth stating plainly:
 
 `snippet()` costs +0.4 ms median, +1.1 ms worst. Effectively free.
 
+### Fuzzy retrieval quality
+
+The typo-tolerant path was gated on the same 149 hand-labelled images used for
+OCR configuration. Every plausible corrected word (alphabetic, at least four
+characters) became a query: 1,556 unique queries in total. A returned image was
+relevant when its corrected label contained that query word. Findability is the
+per-image share of labelled words whose query retrieved the image; precision is
+the micro average over returned query/image pairs. All modes used the product's
+default result limit of 20.
+
+| mode | findability | retrieval precision |
+| --- | ---: | ---: |
+| exact porter search | 0.668 | 0.930 |
+| trigram `--substring` | 0.626 | 0.873 |
+| **`--fuzzy`** | **0.691** | **0.786** |
+
+Fuzzy beats substring findability by **+0.0645** (95% paired bootstrap CI
++0.039 to +0.090, p < 0.0001) and exact search by **+0.0229** (CI +0.012 to
++0.036, p < 0.0001). That gain is not free: result precision falls from
+0.930 to 0.786. It stays bounded because widening happens only after an exact
+miss, keeps only the nearest distance tier, selects one candidate per query
+word, and breaks distance ties toward the rarer term.
+
+Those guard rails came from the gate rather than intuition. The original
+implementation appended as many as 16 common neighbours even after an exact
+hit; at the same limit it scored 0.739 findability and **0.102 precision**.
+That version was rejected before release. The private measurement harness
+drives the real `lq serve` protocol; only these aggregate results are public.
+
 ---
 
 ## 3. OCR configuration: psm 11, upscale 1200, min-conf 40

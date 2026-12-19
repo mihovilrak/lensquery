@@ -5,7 +5,6 @@
 //! the whole injection story, and it only holds while this stays the single
 //! door.
 
-use std::collections::HashSet;
 use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension};
@@ -397,10 +396,9 @@ pub fn search_substring_snippet(
 /// `invoice` and `1nvo1ce` does too. `max_distance` overrides the
 /// length-scaled default from [`fuzzy::budget`]; `None` uses it.
 ///
-/// Exact matches come first, in their own rank order, and approximate ones
-/// follow — a document that really contains the word the user typed should
-/// never rank below one that contains something merely similar, and FTS5's
-/// `rank` has no way to express that inside a single `OR` query.
+/// Exact matches are returned unchanged. Only an exact miss is widened, using
+/// the single nearest dictionary term; this keeps typo tolerance from padding
+/// a useful exact result with loosely related documents.
 pub fn search_fuzzy(
     conn: &Connection,
     query: &str,
@@ -434,31 +432,22 @@ fn search_fuzzy_inner(
     snippet_tokens: Option<i64>,
 ) -> Result<Vec<SearchResult>, DbError> {
     let sanitized = build_fts5_query(query);
-    let mut out = search(conn, "ocr_text", &sanitized, limit, snippet_tokens)?;
-    if out.len() as i64 >= limit {
+    let out = search(conn, "ocr_text", &sanitized, limit, snippet_tokens)?;
+    if !out.is_empty() {
         return Ok(out);
     }
     let Some(widened) = expand_query(conn, &sanitized, max_distance)? else {
         return Ok(out);
     };
-    let seen: HashSet<String> = out.iter().map(|r| r.path.clone()).collect();
-    for r in search(conn, "ocr_text", &widened, limit, snippet_tokens)? {
-        if out.len() as i64 >= limit {
-            break;
-        }
-        if !seen.contains(&r.path) {
-            out.push(r);
-        }
-    }
-    Ok(out)
+    search(conn, "ocr_text", &widened, limit, snippet_tokens)
 }
 
 /// Most near-misses one query word is allowed to contribute.
 ///
-/// A common short word can have hundreds of neighbours in a large index, and
-/// an `OR` group that wide stops being a search for what the user asked for.
-/// The cap keeps the nearest ones, which are the only ones worth having.
-const MAX_EXPANSIONS_PER_TERM: usize = 16;
+/// The labelled-corpus measurement showed that even four equally near terms
+/// padded the result set with unrelated documents. One correction preserves
+/// the measurable findability gain without turning a miss into a broad OR.
+const MAX_EXPANSIONS_PER_TERM: usize = 1;
 
 /// Widen a sanitized FTS5 query with near-misses from the term dictionary.
 ///
@@ -505,9 +494,9 @@ fn expand_query(
 
 /// The index's own words that are within an edit budget of `term`.
 ///
-/// Nearest first, then most common first — when the budget admits more
-/// neighbours than [`MAX_EXPANSIONS_PER_TERM`] allows, the ones that actually
-/// appear in the corpus are the better guess at what was meant.
+/// Nearest first, then rarest first. OCR corruptions are usually sparse terms;
+/// preferring a common tie is precisely what turns one correction into a page
+/// of unrelated hits.
 fn expand_term(
     conn: &Connection,
     term: &str,
@@ -548,10 +537,13 @@ fn expand_term(
             continue;
         }
         if let Some(d) = fuzzy::stem_distance_within(term, &candidate, budget) {
-            hits.push((d, -cnt, candidate));
+            hits.push((d, cnt, candidate));
         }
     }
     hits.sort_unstable();
+    if let Some(best_distance) = hits.first().map(|hit| hit.0) {
+        hits.retain(|(distance, _, _)| *distance == best_distance);
+    }
     hits.truncate(MAX_EXPANSIONS_PER_TERM);
     Ok(hits.into_iter().map(|(_, _, t)| t).collect())
 }
@@ -879,25 +871,34 @@ mod tests {
         assert_eq!(search_fuzzy(&c, "invoice", 10, None).unwrap().len(), 1);
     }
 
-    /// Exact hits come first even though the widened pass runs second and FTS5
-    /// ranks each pass on its own.
     #[test]
-    fn fuzzy_puts_the_exact_match_above_the_correction() {
+    fn fuzzy_does_not_widen_an_exact_hit() {
         let c = conn();
         upsert_file(&c, "/near.png", 1.0, NOW, "invoce", None).unwrap();
         upsert_file(&c, "/exact.png", 2.0, NOW, "invoice", None).unwrap();
         let r = search_fuzzy(&c, "invoice", 10, None).unwrap();
-        assert_eq!(r.len(), 2);
+        assert_eq!(r.len(), 1);
         assert_eq!(r[0].path, "/exact.png");
     }
 
     #[test]
-    fn fuzzy_respects_the_limit_across_both_passes() {
+    fn fuzzy_respects_the_limit() {
         let c = conn();
         upsert_file(&c, "/a.png", 1.0, NOW, "invoice", None).unwrap();
         upsert_file(&c, "/b.png", 2.0, NOW, "invoce", None).unwrap();
         upsert_file(&c, "/c.png", 3.0, NOW, "invoiice", None).unwrap();
         assert_eq!(search_fuzzy(&c, "invoice", 1, None).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn fuzzy_prefers_the_rarest_equally_near_term() {
+        let c = conn();
+        upsert_file(&c, "/common-a.png", 1.0, NOW, "cake", None).unwrap();
+        upsert_file(&c, "/common-b.png", 2.0, NOW, "cake", None).unwrap();
+        upsert_file(&c, "/rare.png", 3.0, NOW, "cave", None).unwrap();
+        let r = search_fuzzy(&c, "caxe", 10, None).unwrap();
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].path, "/rare.png");
     }
 
     #[test]
