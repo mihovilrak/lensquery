@@ -47,8 +47,9 @@ convention. Directories, in order:
   the `bin` directory itself on Windows),
 - the platform's usual library directories — `/opt/homebrew/lib`,
   `/usr/local/lib`, `/usr/lib` on macOS; `/usr/lib/<triple>`, `/usr/lib64`,
-  `/usr/local/lib`, `/usr/lib` on other Unixes; none on Windows, which has no
-  such convention.
+  `/usr/local/lib`, `/usr/lib` on other Unixes; on Windows only
+  `%ProgramFiles%\Tesseract-OCR`, where the UB-Mannheim installer (and so
+  `winget`, which `lq doctor --install` uses) puts it without touching `PATH`.
 
 Bare filenames are appended last, so `LD_LIBRARY_PATH`, the dyld shared cache,
 and the Windows DLL search order still get a say after our explicit list is

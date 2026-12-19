@@ -269,6 +269,14 @@ fn search_dirs() -> Vec<PathBuf> {
         }
     }
 
+    if cfg!(windows) {
+        // Where the UB-Mannheim installer (and so `winget`) puts it; that
+        // installer does not add itself to PATH.
+        if let Some(pf) = std::env::var_os("ProgramFiles") {
+            push(PathBuf::from(pf).join("Tesseract-OCR"));
+        }
+    }
+
     let system: &[&str] = if cfg!(target_os = "macos") {
         // Homebrew on Apple silicon, Homebrew on Intel, then the system prefix.
         &["/opt/homebrew/lib", "/usr/local/lib", "/usr/lib"]
@@ -318,13 +326,18 @@ fn candidates_with(explicit: Option<std::ffi::OsString>, dirs: &[PathBuf]) -> Ve
 
 /// Directory containing a `tesseract` executable resolvable on `PATH`.
 fn tesseract_dir_on_path() -> Option<PathBuf> {
+    dir_on_path("tesseract")
+}
+
+/// First `PATH` directory holding the executable `tool` (`tool.exe` on Windows).
+fn dir_on_path(tool: &str) -> Option<PathBuf> {
     let exe_name = if cfg!(windows) {
-        "tesseract.exe"
+        format!("{tool}.exe")
     } else {
-        "tesseract"
+        tool.to_string()
     };
     let path_var = std::env::var_os("PATH")?;
-    std::env::split_paths(&path_var).find(|dir| dir.join(exe_name).exists())
+    std::env::split_paths(&path_var).find(|dir| dir.join(&exe_name).exists())
 }
 
 /// Load and bind the library once. Failure is cached: a load that failed once
@@ -344,13 +357,80 @@ pub fn attempts() -> &'static [Attempt] {
 /// print when the search comes up empty.
 pub fn install_hint() -> &'static str {
     if cfg!(target_os = "macos") {
-        "brew install tesseract"
+        "brew install tesseract  (or: lq doctor --install)"
     } else if cfg!(windows) {
-        "install Tesseract (https://github.com/UB-Mannheim/tesseract/wiki) and \
-         ensure its directory is on PATH"
+        "winget install UB-Mannheim.TesseractOCR  (or: lq doctor --install)"
     } else {
-        "apt install libtesseract5  (or: dnf install tesseract, pacman -S tesseract)"
+        "apt install tesseract-ocr  (or: dnf install tesseract, pacman -S tesseract; \
+         lq doctor --install picks the one you have)"
     }
+}
+
+/// The package-manager command `lq doctor --install` would run here, or `None`
+/// when no supported package manager is on `PATH`.
+pub fn install_command() -> Option<Vec<String>> {
+    install_command_for(
+        std::env::consts::OS,
+        &|tool| dir_on_path(tool).is_some(),
+        is_root(),
+    )
+}
+
+/// [`install_command`] as a pure function of the OS, what is on `PATH`, and
+/// whether we already run as root, so every branch is testable on one machine.
+fn install_command_for(
+    os: &str,
+    on_path: &dyn Fn(&str) -> bool,
+    root: bool,
+) -> Option<Vec<String>> {
+    let argv: &[&str] = match os {
+        "macos" if on_path("brew") => &["brew", "install", "tesseract"],
+        // winget is an app-execution alias that `Path::exists` cannot always
+        // see, so it is offered unconditionally; a failed spawn is reported.
+        "windows" => &[
+            "winget",
+            "install",
+            "--id",
+            "UB-Mannheim.TesseractOCR",
+            "--exact",
+            "--accept-package-agreements",
+            "--accept-source-agreements",
+        ],
+        "macos" => return None,
+        _ if on_path("apt-get") => &["apt-get", "install", "-y", "tesseract-ocr"],
+        _ if on_path("dnf") => &["dnf", "install", "-y", "tesseract"],
+        _ if on_path("pacman") => &[
+            "pacman",
+            "-S",
+            "--needed",
+            "--noconfirm",
+            "tesseract",
+            "tesseract-data-eng",
+        ],
+        _ if on_path("zypper") => &["zypper", "--non-interactive", "install", "tesseract-ocr"],
+        _ if on_path("apk") => &["apk", "add", "tesseract-ocr"],
+        _ => return None,
+    };
+    let sudo = !matches!(os, "macos" | "windows") && !root && on_path("sudo");
+    Some(
+        sudo.then_some("sudo")
+            .into_iter()
+            .chain(argv.iter().copied())
+            .map(str::to_string)
+            .collect(),
+    )
+}
+
+#[cfg(unix)]
+fn is_root() -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // Owner of our own /proc entry is our effective uid; no libc call needed.
+    std::fs::metadata("/proc/self").is_ok_and(|m| m.uid() == 0)
+}
+
+#[cfg(not(unix))]
+fn is_root() -> bool {
+    false
 }
 
 /// Open a DLL by absolute path.
@@ -813,6 +893,43 @@ mod tests {
         } else {
             assert_eq!(names[0], "libtesseract.so.5");
         }
+    }
+
+    fn install_argv(os: &str, tools: &[&str], root: bool) -> Option<String> {
+        install_command_for(os, &|t| tools.contains(&t), root).map(|v| v.join(" "))
+    }
+
+    #[test]
+    fn install_command_uses_the_platform_package_manager() {
+        assert_eq!(
+            install_argv("macos", &["brew"], false).as_deref(),
+            Some("brew install tesseract")
+        );
+        assert_eq!(install_argv("macos", &[], false), None);
+        assert!(install_argv("windows", &[], false)
+            .unwrap()
+            .starts_with("winget install --id UB-Mannheim.TesseractOCR"));
+        assert_eq!(
+            install_argv("linux", &["apt-get", "sudo"], false).as_deref(),
+            Some("sudo apt-get install -y tesseract-ocr")
+        );
+        assert_eq!(
+            install_argv("linux", &["dnf"], false).as_deref(),
+            Some("dnf install -y tesseract")
+        );
+        assert_eq!(install_argv("linux", &["sudo"], false), None);
+    }
+
+    #[test]
+    fn install_command_skips_sudo_when_already_root() {
+        assert_eq!(
+            install_argv("linux", &["apt-get", "sudo"], true).as_deref(),
+            Some("apt-get install -y tesseract-ocr")
+        );
+        assert_eq!(
+            install_argv("macos", &["brew", "sudo"], false).as_deref(),
+            Some("brew install tesseract")
+        );
     }
 
     #[test]

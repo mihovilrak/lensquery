@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="LensQuery">
+  <rect width="256" height="256" rx="46" fill="#15212F"/>
+  <rect x="84.1" y="88.1" width="63.7" height="11.6" rx="5.8" fill="#A9D8F5" opacity="0.55"/>
+  <rect x="80.0" y="110.2" width="72.0" height="11.6" rx="5.8" fill="#F7963B" opacity="1.0"/>
+  <rect x="92.5" y="132.3" width="47.1" height="11.6" rx="5.8" fill="#A9D8F5" opacity="0.55"/>
+  <path fill="#F7963B" d="M171.1,156.0L219.3,204.1A10.7,10.7 0 0,1 204.1,219.3L156.0,171.1A10.7,10.7 0 0,1 171.1,156.0z"/>
+  <path fill="#A9D8F5" fill-rule="evenodd" d="M50.0,116a66.0,66.0 0 1,0 132.0,0a66.0,66.0 0 1,0 -132.0,0zM65.8,116a50.2,50.2 0 1,0 100.3,0a50.2,50.2 0 1,0 -100.3,0z"/>
+</svg>

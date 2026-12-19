@@ -83,6 +83,13 @@ enum Command {
         /// One JSON object on stdout instead of `key: value` lines.
         #[arg(long)]
         json: bool,
+        /// Install Tesseract with this system's package manager (brew, winget,
+        /// apt, dnf, pacman, zypper, apk) after asking.
+        #[arg(long, conflicts_with = "json")]
+        install: bool,
+        /// With --install: run the package manager without asking first.
+        #[arg(long, short = 'y', requires = "install")]
+        yes: bool,
     },
 }
 
@@ -317,7 +324,10 @@ fn run(command: Command, offline: bool) -> anyhow::Result<ExitCode> {
         Command::Compact { db_path } => cmd_compact(&cfg, db_path),
         Command::Status { db_path, json } => cmd_status(&cfg, db_path, json),
         Command::Lang(args) => cmd_lang(args, offline),
-        Command::Doctor { db_path, json } => cmd_doctor(&cfg, db_path, json),
+        Command::Doctor {
+            install: true, yes, ..
+        } => cmd_doctor_install(yes),
+        Command::Doctor { db_path, json, .. } => cmd_doctor(&cfg, db_path, json),
     }
 }
 
@@ -1350,6 +1360,77 @@ fn cmd_doctor(
     Ok(ExitCode::SUCCESS)
 }
 
+/// `lq doctor --install`: put libtesseract on this machine via the system
+/// package manager, then confirm a fresh process can load it.
+fn cmd_doctor_install(yes: bool) -> anyhow::Result<ExitCode> {
+    if let Some(p) = tess::library_path() {
+        println!("libtesseract: {} (already installed)", p.display());
+        return Ok(ExitCode::SUCCESS);
+    }
+    let Some(argv) = tess::install_command() else {
+        eprintln!(
+            "error: no supported package manager found on PATH. Install Tesseract \
+             yourself: {}",
+            tess::install_hint()
+        );
+        return Ok(ExitCode::from(EXIT_ENV));
+    };
+    let shown = argv.join(" ");
+    if !yes {
+        if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+            eprintln!("error: would run `{shown}`; pass --yes to run it without a prompt");
+            return Ok(ExitCode::from(EXIT_USER));
+        }
+        eprint!("Install Tesseract by running `{shown}`? [y/N] ");
+        std::io::Write::flush(&mut std::io::stderr())?;
+        let mut answer = String::new();
+        std::io::BufRead::read_line(&mut std::io::stdin().lock(), &mut answer)?;
+        if !matches!(answer.trim(), "y" | "Y" | "yes") {
+            eprintln!("nothing installed");
+            return Ok(ExitCode::SUCCESS);
+        }
+    }
+    eprintln!("running: {shown}");
+    match std::process::Command::new(&argv[0])
+        .args(&argv[1..])
+        .status()
+    {
+        Ok(status) if status.success() => {}
+        Ok(status) => {
+            eprintln!("error: `{shown}` failed ({status})");
+            return Ok(ExitCode::from(EXIT_ENV));
+        }
+        Err(e) => {
+            eprintln!(
+                "error: could not run `{}`: {e}. {}",
+                argv[0],
+                tess::install_hint()
+            );
+            return Ok(ExitCode::from(EXIT_ENV));
+        }
+    }
+    // This process cached its failed library search, so ask a fresh one.
+    let out = std::process::Command::new(std::env::current_exe()?)
+        .args(["doctor", "--json"])
+        .output()?;
+    let found = serde_json::from_slice::<serde_json::Value>(&out.stdout)
+        .ok()
+        .and_then(|v| v["libtesseract"].as_str().map(str::to_string));
+    match found {
+        Some(p) => {
+            println!("libtesseract: {p}");
+            Ok(ExitCode::SUCCESS)
+        }
+        None => {
+            eprintln!(
+                "error: the install finished but libtesseract still was not found; \
+                 run `lq doctor` to see every path that was tried"
+            );
+            Ok(ExitCode::from(EXIT_ENV))
+        }
+    }
+}
+
 /// Collect every diagnostic once, so the two renderers cannot drift apart.
 ///
 /// Gathering and printing were one function until `--json` needed the same
@@ -1360,6 +1441,12 @@ fn doctor(cfg: &config::Config, db_path: Option<PathBuf>) -> anyhow::Result<Json
     let mut hints = Vec::new();
     if !tess::available() {
         hints.push(tess::install_hint().to_string());
+        if let Some(argv) = tess::install_command() {
+            hints.push(format!(
+                "`lq doctor --install` would run: {}",
+                argv.join(" ")
+            ));
+        }
         hints.push(format!(
             "set {} to the library file to skip this search",
             tess::LIB_ENV_VAR

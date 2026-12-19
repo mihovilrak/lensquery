@@ -17,7 +17,7 @@ below are read off that output.
 - **Cause:** no libtesseract shared library on the loader path. LensQuery loads
   it at runtime (`dlopen`), so the binary installs and runs fine without it —
   you only find out at index time.
-- **Fix:**
+- **Fix:** `lq doctor --install` runs the right package manager for you, or:
   - Windows: `winget install UB-Mannheim.TesseractOCR`, then open a new shell.
   - macOS: `brew install tesseract tesseract-lang`.
   - Linux: `apt install tesseract-ocr libtesseract5` (or distro equivalent).

@@ -18,6 +18,12 @@ directory of images, in one binary.
 
 ### Added
 
+- `lq doctor --install` installs Tesseract with the system package manager
+  (brew, winget, apt, dnf, pacman, zypper, apk) after a prompt, or straight
+  away with `--yes`, then confirms a fresh process can load it. The library
+  search now also checks `%ProgramFiles%\Tesseract-OCR` on Windows, where the
+  winget package installs without touching `PATH`.
+
 - A public `ocr::Engine` backend trait, with explicit three-state results,
   layout intent, word-confidence capability, availability, and per-thread
   shutdown. Tesseract is the v0.1.0 default behind `auto`; `--engine

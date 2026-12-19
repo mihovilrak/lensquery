@@ -14,7 +14,7 @@ homepage = "https://github.com/mihovilrak/lensquery"
 readme = "README.md"
 keywords = ["ocr", "search", "tesseract", "fts5", "cli"]
 categories = ["command-line-utilities", "text-processing", "multimedia::images"]
-exclude = ["/docs", "/scripts", "/.github", "/examples"]
+exclude = ["/docs", "/scripts", "/.github", "/examples", "/assets/*.svg"]
 
 # Two names for one program. The crate is `lensquery` because `lq` was already
 # taken on crates.io; `lq` stays the primary binary because it is what the docs

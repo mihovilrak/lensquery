@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo.svg" alt="LensQuery" width="520"></p>
+
 # LensQuery
 
 Search the text *inside* your images, offline.
@@ -28,6 +30,15 @@ $ lq search "deployment settings"
 /home/me/Pictures/server_settings.jpg
 ```
 
+## Guides
+
+- [Quickstart](docs/quickstart.md) — install, index and search in five steps
+- [Watch mode](docs/watch.md) — keep an index current as files change
+- [JSON output](docs/json-output.md) — the `--json` schema for scripts
+- [Troubleshooting](docs/troubleshooting.md) — Tesseract not found, missing languages, slow runs
+- [Packaging](docs/packaging.md) — release channels and how they are built
+- [Benchmarks](docs/benchmarks.md) — measured accuracy and speed, with methodology
+
 ## Install
 
 LensQuery needs a **Tesseract 5** shared library on the machine, plus the
@@ -47,6 +58,13 @@ sudo apt install tesseract-ocr tesseract-ocr-hrv
 
 # LensQuery
 cargo install lensquery
+```
+
+Or install LensQuery first and let it install Tesseract for you. It shows the
+package-manager command and asks before running it:
+
+```console
+$ lq doctor --install
 ```
 
 Then check the install:
@@ -307,6 +325,10 @@ Environment diagnostics: the resolved Tesseract library and every candidate path
 tried, in order; language packs; `TESSDATA_PREFIX`; the directory `lq lang add`
 installs into; database path; schema version; applied PRAGMAs; version. The
 thing to paste into a bug report. `--json` gives the same facts as one object.
+
+`--install` installs Tesseract with the system package manager (brew, winget,
+apt, dnf, pacman, zypper or apk), prompting first; `--yes` skips the prompt.
+It does nothing if the library already loads.
 
 ### Machine-readable output
 

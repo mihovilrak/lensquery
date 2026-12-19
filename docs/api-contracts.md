@@ -861,7 +861,7 @@ lq serve [--db PATH] [--limit N] [--fuzzy] [--fuzzy-distance N]
          [--substring] [--snippet] [-v]
 lq compact [--db PATH]
 lq status  [--db PATH] [--json]
-lq doctor  [--db PATH] [--json]
+lq doctor  [--db PATH] [--json | --install [--yes]]
 lq lang [list]
 lq lang available [FILTER]
 lq lang add <CODE>...
