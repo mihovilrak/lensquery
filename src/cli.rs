@@ -1622,7 +1622,7 @@ mod tests {
     /// [`serve`] for the cases that need a starting state it does not spell.
     fn serve_with(conn: &Connection, session: &str, state: ServeState) -> String {
         let mut out: Vec<u8> = Vec::new();
-        serve_loop(
+        let _exit = serve_loop(
             conn,
             std::io::Cursor::new(session.as_bytes()),
             &mut out,
