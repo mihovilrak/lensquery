@@ -11,7 +11,9 @@ Breaking changes get their own entry here and a note in the release body. The
 one thing treated as stable even pre-1.0 is the result line shape
 (`[<score>\t]<path>[\t<snippet>]`), because scripts depend on it.
 
-## [Unreleased]
+## [0.1.2] - 2026-12-20
+
+Fixes for `lq doctor` and `lq lang` on machines with distro-packaged Tesseract.
 
 ### Fixed
 
@@ -170,5 +172,6 @@ directory of images, in one binary.
   word, `--substring` reaches it and `--fuzzy` does not.
 - No GUI.
 
+[0.1.2]: https://github.com/mihovilrak/lensquery/releases/tag/v0.1.2
 [0.1.1]: https://github.com/mihovilrak/lensquery/releases/tag/v0.1.1
 [0.1.0]: https://github.com/mihovilrak/lensquery/releases/tag/v0.1.0

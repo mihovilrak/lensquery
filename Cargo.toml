@@ -1,6 +1,6 @@
 [package]
 name = "lensquery"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 # Derived, not guessed: the highest `rust-version` in the resolved dependency
 # graph (`image` 0.25.10 at 1.88), which is above our own floor (`db.rs` uses
