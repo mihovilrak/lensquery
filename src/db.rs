@@ -1,7 +1,7 @@
 //! SQLite schema, PRAGMAs, upsert, and search.
 //!
 //! **All SQL lives here.** No other module builds a statement, and every
-//! user-supplied string reaches `MATCH` through [`build_fts5_query`] — that is
+//! user-supplied string reaches `MATCH` through [`build_fts5_query`]. That is
 //! the whole injection story, and it only holds while this stays the single
 //! door.
 
@@ -20,7 +20,7 @@ use crate::models::SearchResult;
 /// row's `rowid` is the owning `files.id`**, so a delete or replace is a B-tree
 /// probe instead of a scan over the `UNINDEXED` `file_id` column. That is a
 /// property of how rows are written, not something the schema can enforce, so
-/// it cannot be detected at runtime — it has to be a version gate.
+/// it cannot be detected at runtime. It has to be a version gate.
 pub const SCHEMA_VERSION: i64 = 2;
 
 const PRAGMAS: &str = "\
@@ -51,7 +51,7 @@ const SCHEMA_SQL: [&str; 7] = [
     // The term dictionary `--fuzzy` reads to find near-misses. `fts5vocab` is
     // a view over an index that already exists rather than a second copy of
     // it: no rows are written here and nothing has to be rebuilt, which is
-    // also why adding it costs no `SCHEMA_VERSION` bump — an index built by an
+    // also why adding it costs no `SCHEMA_VERSION` bump. An index built by an
     // earlier version gains it on the next `connect`.
     "CREATE VIRTUAL TABLE IF NOT EXISTS ocr_vocab USING fts5vocab(ocr_text, 'row')",
     "CREATE TABLE IF NOT EXISTS meta (
@@ -62,7 +62,7 @@ const SCHEMA_SQL: [&str; 7] = [
     // index (`sqlite_autoindex_files_1`) that serves every lookup an explicit
     // `idx_files_path` would. Carrying both meant a second B-tree updated on
     // every insert for no read benefit. `DROP` rather than merely not creating
-    // it, so databases built by earlier versions stop paying too — this removes
+    // it, so databases built by earlier versions stop paying too. This removes
     // a redundant index, not a constraint, so no data is lost, no query changes
     // plan for the worse, and no `SCHEMA_VERSION` bump is warranted.
     "DROP INDEX IF EXISTS idx_files_path",
@@ -81,9 +81,9 @@ pub enum DbError {
     },
     /// The indexer's single writer thread unwound. Everything it committed
     /// before that point is durable (one transaction per batch), so a re-run
-    /// resumes; the run as a whole is still a failure and must not report
+    /// resumes. The run as a whole is still a failure and must not report
     /// success. Distinct from `Sqlite` because no SQL call returned an error.
-    #[error("indexer writer thread panicked; the run is incomplete — re-run to resume")]
+    #[error("indexer writer thread panicked, so the run is incomplete. Re-run to resume")]
     WriterPanic,
 }
 
@@ -128,7 +128,7 @@ pub fn init_schema(conn: &Connection) -> Result<(), DbError> {
         tx.execute_batch(stmt)?;
     }
     add_missing_columns(&tx)?;
-    // Only stamps schema_version on first init; updates are not allowed.
+    // Only stamps schema_version on first init. Updates are not allowed.
     tx.execute(
         "INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', ?1)",
         [SCHEMA_VERSION.to_string()],
@@ -143,7 +143,7 @@ pub fn init_schema(conn: &Connection) -> Result<(), DbError> {
 /// Purely additive, and therefore version-neutral in both directions: an older
 /// binary never names `lang` in a statement, and a newer one reads NULL as
 /// "indexed before the column existed". That is why this is not a
-/// `SCHEMA_VERSION` bump — a bump would refuse to open every index already on
+/// `SCHEMA_VERSION` bump. A bump would refuse to open every index already on
 /// disk to gain a column nothing needs in order to be correct.
 fn add_missing_columns(conn: &Connection) -> Result<(), DbError> {
     let has_lang: bool = conn
@@ -184,12 +184,12 @@ fn check_schema_version(conn: &Connection, db_path: &Path) -> Result<(), DbError
 /// # Why the fts5 rows carry an explicit rowid
 ///
 /// `file_id` is an `UNINDEXED` fts5 column, so `DELETE FROM ocr_text WHERE
-/// file_id = ?` has no index to use — `EXPLAIN QUERY PLAN` reports `SCAN
+/// file_id = ?` has no index to use, and `EXPLAIN QUERY PLAN` reports `SCAN
 /// ocr_text VIRTUAL TABLE`. The cost of that scan grows with the corpus, which
 /// made the delete-then-insert pair quadratic in the number of indexed images:
 /// measured at 2.9 / 7.0 / 12.1 / 22.7 ms per upsert as the table grew through
 /// 2k / 4k / 8k / 16k rows, and at 25.166 ms/image against the real 19,839-row
-/// corpus — 54.9× a new-path write, or 1.221 µs per existing row.
+/// corpus. That is 54.9x the cost of a new-path write, or 1.221 µs per existing row.
 ///
 /// Writing the row as `rowid = file_id` makes both deletes rowid lookups in the
 /// fts5 `%_content` B-tree, which is O(log n) and independent of how the row was
@@ -199,7 +199,7 @@ fn check_schema_version(conn: &Connection, db_path: &Path) -> Result<(), DbError
 ///
 /// This is what `SCHEMA_VERSION` 2 buys. A v1 database's fts5 rows have
 /// autoincrement rowids unrelated to `file_id`, so this code would insert
-/// alongside them rather than replace them; `check_schema_version` refuses to
+/// alongside them rather than replace them. `check_schema_version` refuses to
 /// open one.
 pub fn upsert_file(
     conn: &Connection,
@@ -234,7 +234,7 @@ pub fn upsert_file(
     Ok(file_id)
 }
 
-/// Delete file rows and their FTS5 entries; return the count removed.
+/// Delete file rows and their FTS5 entries. Return the count removed.
 ///
 /// Every statement goes through `prepare_cached`: `Connection::execute` and
 /// `query_row` compile the SQL afresh on each call, which in a loop over a
@@ -243,9 +243,9 @@ pub fn upsert_file(
 ///
 /// The two FTS deletes address the row by `rowid` rather than by the
 /// `UNINDEXED` `file_id` column, so each is a B-tree probe instead of a full
-/// virtual-table scan: O(paths × log corpus) instead of O(paths × corpus). That
+/// virtual-table scan: O(paths * log corpus) instead of O(paths * corpus). That
 /// relies on the `rowid == files.id` invariant established by
-/// [`SCHEMA_VERSION`] and maintained by [`upsert_file`] — deleting by `file_id`
+/// [`SCHEMA_VERSION`] and maintained by [`upsert_file`]. Deleting by `file_id`
 /// here would still be correct, just quadratic on a large index.
 pub fn delete_files(conn: &Connection, paths: &[String]) -> Result<u64, DbError> {
     let tx = conn.unchecked_transaction()?;
@@ -268,19 +268,19 @@ pub fn delete_files(conn: &Connection, paths: &[String]) -> Result<u64, DbError>
     Ok(deleted)
 }
 
-/// Point an indexed row at a new path; `false` if `old` was not indexed.
+/// Point an indexed row at a new path. Returns `false` if `old` was not indexed.
 ///
 /// A moved file is the same file: the OCR text and both FTS rows are keyed on
 /// `files.id`, so re-pointing the path costs one `UPDATE` and saves re-reading
-/// the image. `lq watch` uses this; a full `lq index` run cannot tell a move
+/// the image. `lq watch` uses this. A full `lq index` run cannot tell a move
 /// from a delete-plus-create and does not try.
 ///
-/// Any row already sitting at `new` is deleted first — `files.path` is UNIQUE,
+/// Any row already sitting at `new` is deleted first, because `files.path` is UNIQUE
 /// and on disk the move has already overwritten whatever was there.
 pub fn rename_file(conn: &Connection, old: &str, new: &str) -> Result<bool, DbError> {
     let tx = conn.unchecked_transaction()?;
     // Inlined rather than delegated to `delete_files`: that opens its own
-    // transaction, and SQLite has no nesting — its commit would close this one.
+    // transaction, and SQLite has no nesting. Its commit would close this one.
     let clobbered: Option<i64> = tx
         .prepare_cached("DELETE FROM files WHERE path = ?1 RETURNING id")?
         .query_row([new], |row| row.get(0))
@@ -317,14 +317,14 @@ const SNIPPET_TOKENS_PORTER: i64 = 12;
 /// Snippet window, in tokens, for the trigram table.
 ///
 /// A trigram token is a single character, so the porter budget of 12 would
-/// return a 12-*character* stub here — the trap that kept `snippet()` out of
+/// return a 12-*character* stub here, which is the trap that kept `snippet()` out of
 /// the trigram path in the first place. 64 is SQLite's hard ceiling for this
 /// argument and yields a comparable ~60-character excerpt.
 const SNIPPET_TOKENS_TRIGRAM: i64 = 64;
 
 /// Porter-stemmed full-text search over OCR content.
 ///
-/// `SearchResult::snippet` is `None`; use [`search_standard_snippet`] for the
+/// `SearchResult::snippet` is `None`. Use [`search_standard_snippet`] for the
 /// excerpt-bearing variant.
 pub fn search_standard(
     conn: &Connection,
@@ -336,8 +336,8 @@ pub fn search_standard(
 
 /// Trigram substring search over OCR content.
 ///
-/// Matches any run of characters anywhere inside a word — `nvoi` finds
-/// `invoice` — which is a different question from the one [`search_fuzzy`]
+/// Matches any run of characters anywhere inside a word (`nvoi` finds
+/// `invoice`). That is a different question from the one [`search_fuzzy`]
 /// answers. Substring search cannot tolerate a wrong character in the middle
 /// of the query, and fuzzy search cannot find a fragment that starts
 /// mid-word, so both are kept.
@@ -394,10 +394,10 @@ pub fn search_substring_snippet(
 /// Every word of the query is looked up in the index's own term dictionary and
 /// widened to the words within an edit or two of it, so `invoce` finds
 /// `invoice` and `1nvo1ce` does too. `max_distance` overrides the
-/// length-scaled default from [`fuzzy::budget`]; `None` uses it.
+/// length-scaled default from [`fuzzy::budget`]. `None` uses it.
 ///
 /// Exact matches are returned unchanged. Only an exact miss is widened, using
-/// the single nearest dictionary term; this keeps typo tolerance from padding
+/// the single nearest dictionary term. This keeps typo tolerance from padding
 /// a useful exact result with loosely related documents.
 pub fn search_fuzzy(
     conn: &Connection,
@@ -456,7 +456,7 @@ const MAX_EXPANSIONS_PER_TERM: usize = 1;
 ///
 /// Two shapes are passed over untouched. A query containing a quote is a
 /// phrase query, which the user wrote to be taken literally. A token ending in
-/// `*` is already a prefix search — a deliberate widening, and combining it
+/// `*` is already a prefix search, which is a deliberate widening, and combining it
 /// with another one produces matches nobody asked for.
 fn expand_query(
     conn: &Connection,
@@ -487,15 +487,15 @@ fn expand_query(
     }
     // Bare terms side by side are an implicit AND in FTS5, but a parenthesised
     // group is not a term, and juxtaposing two of them is a syntax error. The
-    // operator has to be spelled out — which is the same query, just written
+    // operator has to be spelled out. It is the same query, just written
     // the way the grammar wants it.
     Ok(grew.then(|| widened.join(" AND ")))
 }
 
 /// The index's own words that are within an edit budget of `term`.
 ///
-/// Nearest first, then rarest first. OCR corruptions are usually sparse terms;
-/// preferring a common tie is precisely what turns one correction into a page
+/// Nearest first, then rarest first. OCR corruptions are usually sparse terms.
+/// Preferring a common tie is precisely what turns one correction into a page
 /// of unrelated hits.
 fn expand_term(
     conn: &Connection,
@@ -527,10 +527,10 @@ fn expand_term(
     let mut hits: Vec<(u32, i64, String)> = Vec::new();
     for row in rows {
         let (candidate, cnt) = row?;
-        // The term is already in the query as itself; and anything the
+        // The term is already in the query as itself, and anything the
         // sanitizer would have to quote must not be spliced into an `OR`
         // group as syntax. Vocabulary terms come from the tokenizer and are
-        // alphanumeric, so this rejects nothing in practice — it is here so
+        // alphanumeric, so this rejects nothing in practice. It is here so
         // that a future tokenizer change cannot turn index content into query
         // operators.
         if candidate.to_lowercase() == lowered || !is_bareword(&candidate) {
@@ -552,7 +552,7 @@ fn expand_term(
 ///
 /// `match_expr` goes to `MATCH` as written: every caller is responsible for
 /// having put its input through [`build_fts5_query`] first. That is the whole
-/// reason this function is private — the sanitizer is not optional, and
+/// reason this function is private. The sanitizer is not optional, and
 /// keeping the two steps separate is what lets `--fuzzy` rewrite a query
 /// *after* it has been sanitized rather than having to sanitize its own
 /// generated syntax back into text.
@@ -563,11 +563,11 @@ fn search(
     limit: i64,
     snippet_tokens: Option<i64>,
 ) -> Result<Vec<SearchResult>, DbError> {
-    // `table` is one of two hard-coded literals above — never user input, and
+    // `table` is one of two hard-coded literals above, never user input, and
     // so is `n`, which is why both interpolate instead of binding.
     let excerpt = match snippet_tokens {
         // `snippet()` wants the FTS5 table by *name*: passing the `t` alias is
-        // a "no such column: t" error. Column 1 is `content` — column 0 is the
+        // a "no such column: t" error. Column 1 is `content`. Column 0 is the
         // UNINDEXED `file_id`, and asking for 0 silently snippets the rowid.
         Some(n) => format!("snippet({table}, 1, '[', ']', '...', {n})"),
         None => "NULL".to_string(),
@@ -598,7 +598,7 @@ fn search(
 
 /// Fold every run of whitespace into a single space.
 ///
-/// OCR content is mostly newlines; a raw snippet would carry them straight into
+/// OCR content is mostly newlines. A raw snippet would carry them straight into
 /// stdout and break the one-result-per-line contract that `lq search` and `lq
 /// serve` both rest on. Collapsing here rather than at the print site keeps the
 /// two cores and the two commands from each inventing their own version.
@@ -649,10 +649,10 @@ impl CompactStats {
 /// This is a **space** operation, not a speed one, and the yield tracks how
 /// churned the file is: 9.78% back on the long-lived 19,839-image index, but
 /// only 3.00% on a freshly built one, which has few free pages to reclaim.
-/// Query latency does not move either way — the differences are inside the
+/// Query latency does not move either way. The differences are inside the
 /// run-to-run noise of a spawn-dominated search. Sell it as
 /// reclaiming disk, and do not be tempted to bolt it onto the tail of
-/// `lq index` — VACUUM rewrites the whole database, so a 20k-image index would
+/// `lq index`. VACUUM rewrites the whole database, so a 20k-image index would
 /// pay a full copy of a multi-hundred-MB file for a saving the user did not
 /// ask for and cannot skip.
 ///
@@ -676,13 +676,13 @@ pub fn compact(conn: &Connection) -> Result<CompactStats, DbError> {
     })
 }
 
-/// Sanitize input for FTS5 MATCH; pass through explicit phrases.
+/// Sanitize input for FTS5 MATCH. Pass through explicit phrases.
 ///
 /// Balanced quotes = intentional phrase query, passed through. An unbalanced
-/// quote would crash the FTS5 parser — strip and sanitize like any other input.
+/// quote would crash the FTS5 parser. Strip and sanitize like any other input.
 /// FTS5 barewords allow only alphanumerics, so every token containing any
-/// non-alphanumeric character is quoted — except a trailing `*`, see
-/// `is_bareword`.
+/// non-alphanumeric character is quoted, except a trailing `*` (see
+/// `is_bareword`).
 pub fn build_fts5_query(raw: &str) -> String {
     if raw.contains('"') && raw.matches('"').count().is_multiple_of(2) {
         return raw.to_string();
@@ -707,7 +707,7 @@ pub fn build_fts5_query(raw: &str) -> String {
 /// A trailing `*` is FTS5's prefix operator and the one non-alphanumeric
 /// character worth letting through: quoting it makes the token a phrase, the
 /// tokenizer drops the `*`, and the prefix search silently becomes an
-/// exact-term search — returning nothing at all whenever the stem is not itself
+/// exact-term search that returns nothing at all whenever the stem is not itself
 /// a word. The rest of the token must still be entirely alphanumeric, so this
 /// cannot open a quote, start a column filter, or introduce a boolean operator.
 ///
@@ -977,7 +977,7 @@ mod tests {
     }
 
     /// A paragraph long enough that a 12-token window is a *window* and not the
-    /// whole string — otherwise the snippet tests pass on a table that ignores
+    /// whole string. Otherwise the snippet tests pass on a table that ignores
     /// the token budget entirely.
     const LONG: &str = "alpha bravo charlie delta echo foxtrot golf hotel india \
                         juliett kilo lima the invoice total is due mike november \
@@ -1010,7 +1010,7 @@ mod tests {
     ///
     /// Note the second assertion: because a trigram token is a character, the
     /// brackets land on the matched *substring* rather than on the word that
-    /// contains it — `i[nvoic]e`, not `[invoice]`. That is the tokenizer being
+    /// contains it (`i[nvoic]e`, not `[invoice]`). That is the tokenizer being
     /// honest about what matched, and it is why the substring arm gets its own
     /// expectation instead of sharing the porter one.
     #[test]
@@ -1029,7 +1029,7 @@ mod tests {
         );
     }
 
-    /// Column 0 is the UNINDEXED `file_id`; snippetting it would return the id
+    /// Column 0 is the UNINDEXED `file_id`. Snippetting it would return the id
     /// (or nothing) instead of text. Cheapest possible guard against the index
     /// silently going back to 0.
     #[test]
@@ -1066,7 +1066,7 @@ mod tests {
 
     #[test]
     fn snippet_search_still_sanitizes_the_query() {
-        // Same `_build_fts5_query` path as the plain search — the snippet
+        // Same `_build_fts5_query` path as the plain search. The snippet
         // variants must not be a second, unguarded way into MATCH.
         let c = conn();
         upsert_file(&c, "/x.png", 1.0, NOW, LONG, None).unwrap();
@@ -1142,7 +1142,7 @@ mod tests {
         assert_eq!(stats(&c).unwrap().file_count, 1);
         assert_eq!(search_standard(&c, "invoice", 10).unwrap().len(), 1);
         assert_eq!(search_substring(&c, "nvoi", 10).unwrap().len(), 1);
-        // Still writable afterwards — VACUUM must not have left the connection
+        // Still writable afterwards. VACUUM must not have left the connection
         // in a transaction or a read-only state.
         upsert_file(&c, "/c.png", 3.0, NOW, "another", None).unwrap();
         assert_eq!(search_standard(&c, "another", 10).unwrap().len(), 1);

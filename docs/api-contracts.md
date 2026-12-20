@@ -3,8 +3,8 @@
 The frozen public surface of the `lensquery` crate. Anything listed here is
 depended on by another module, by a test, or by a user's shell pipeline.
 Changing a signature, a field name, an output line shape, or an exit code is a
-breaking change and needs its own PR — not a drive-by edit inside a feature
-task.
+breaking change and needs its own PR,
+not a drive-by edit inside a feature task.
 
 Three things in this document are load-bearing beyond the usual "don't rename
 it" sense, and each is called out where it appears:
@@ -25,7 +25,7 @@ file carries the *what may not change*.
 Plain data, shared by every other module. All three types derive
 `Debug, Clone, PartialEq, Serialize, Deserialize`.
 
-**Fields are frozen. Adding a field is fine; renaming or removing one is
+**Fields are frozen. Adding a field is fine. Renaming or removing one is
 breaking.** New optional fields must carry `#[serde(default)]` so an older
 serialized form still deserializes.
 
@@ -60,11 +60,11 @@ pub struct IndexStats {
 ```
 
 `SearchResult::snippet` is `None` from the non-snippet search entry points and
-`Some(_)` from the snippet ones — never `Some("")` as a stand-in for "no
+`Some(_)` from the snippet ones. It is never `Some("")` as a stand-in for "no
 excerpt".
 
 `SearchResult::lang` is `None` for any row indexed before `files.lang` existed,
-which is not the same as "no language was used" — it is unknown. Both surface
+which is not the same as "no language was used". It means unknown. Both surface
 as `null` in JSON output.
 
 ---
@@ -88,7 +88,7 @@ v2 established the invariant the module depends on: **an fts5 row's `rowid` is
 the owning `files.id`**. That makes a delete or replace a B-tree probe instead
 of a scan over the `UNINDEXED file_id` column. It is a property of how rows are
 written, not something the schema can enforce, so it cannot be detected at
-runtime — hence the version gate. `connect` refuses to open a v1 database.
+runtime, hence the version gate. `connect` refuses to open a v1 database.
 
 **A new column is not a version bump.** `init_schema` calls
 `add_missing_columns`, which `ALTER TABLE ... ADD COLUMN`s anything the
@@ -104,13 +104,13 @@ Tables:
 | Table | Purpose |
 | --- | --- |
 | `files(id, path UNIQUE, mtime, indexed_at, lang)` | one row per indexed image |
-| `ocr_text` | fts5, `tokenize = 'porter unicode61'` — standard search |
-| `ocr_text_trigram` | fts5, `tokenize = 'trigram'` — `--substring` search |
-| `ocr_vocab` | `fts5vocab(ocr_text, 'row')` — the porter term dictionary |
+| `ocr_text` | fts5, `tokenize = 'porter unicode61'`, standard search |
+| `ocr_text_trigram` | fts5, `tokenize = 'trigram'`, `--substring` search |
+| `ocr_vocab` | `fts5vocab(ocr_text, 'row')`, the porter term dictionary |
 | `meta(key, value)` | holds `schema_version` |
 
 Both fts5 tables are `(file_id UNINDEXED, content)`. **`content` is column
-index 1.** Column 0 is the `UNINDEXED file_id`; asking `snippet()` for column 0
+index 1.** Column 0 is the `UNINDEXED file_id`. Asking `snippet()` for column 0
 silently snippets the rowid instead of failing.
 
 `files.path` is `UNIQUE`, which already gives SQLite an implicit index that
@@ -130,7 +130,7 @@ PRAGMA cache_size   = -64000;
 PRAGMA foreign_keys = ON;
 ```
 
-WAL mode is non-negotiable — the indexer's reader and its single writer thread
+WAL mode is non-negotiable. The indexer's reader and its single writer thread
 overlap.
 
 ### Errors
@@ -186,12 +186,12 @@ directory work.
 `upsert_file` writes both fts5 tables as `INSERT OR REPLACE INTO t(rowid,
 file_id, content) VALUES (?1, ?1, ?2)`. FTS5 has no `ON CONFLICT`, but it does
 honour `INSERT OR REPLACE` on the rowid, which collapses the delete-then-insert
-pair into one rowid-addressed statement. The alternative — deleting by the
-`UNINDEXED file_id` column — has no index to use (`EXPLAIN QUERY PLAN` reports
+pair into one rowid-addressed statement. The alternative, deleting by the
+`UNINDEXED file_id` column, has no index to use (`EXPLAIN QUERY PLAN` reports
 `SCAN ocr_text VIRTUAL TABLE`) and made upserts quadratic in corpus size:
 measured at 2.9 / 7.0 / 12.1 / 22.7 ms per upsert as the table grew through
 2k / 4k / 8k / 16k rows, and at 25.166 ms/image against a real 19,839-row
-corpus — 54.9x a new-path write, or 1.221 us per existing row.
+corpus it cost 54.9x a new-path write, or 1.221 us per existing row.
 
 `delete_files` prepares every statement through `prepare_cached` (the SQL text
 is the cache key, so a batch compiles once, not once per path) and addresses
@@ -209,7 +209,7 @@ vocabulary walk described in
 `max_distance` of `None` takes the length-scaled default, `Some(0)` makes it a
 plain `search_standard*`. An exact hit is returned without widening. On a miss,
 each query word contributes at most one correction from the nearest distance
-tier; equal-distance candidates are ordered rarest first.
+tier. Equal-distance candidates are ordered rarest first.
 
 **Every public entry point calls `build_fts5_query` exactly once**, and the
 private `search` behind them takes text that is *already* sanitized. Fuzzy
@@ -223,8 +223,8 @@ group. Index content must never become query syntax.
 
 | Table | Token | Window |
 | --- | --- | --- |
-| `ocr_text` (porter) | a word | 12 — about a line of prose |
-| `ocr_text_trigram` | a single character | 64 — SQLite's hard ceiling, ~60 chars |
+| `ocr_text` (porter) | a word | 12, about a line of prose |
+| `ocr_text_trigram` | a single character | 64, SQLite's hard ceiling, ~60 chars |
 
 Reusing the porter budget of 12 on the trigram table returns a 12-*character*
 stub. That is the trap that originally kept `snippet()` off the substring path.
@@ -236,7 +236,7 @@ Two frozen details of the generated SQL:
 - The content column index is **1**.
 
 Every snippet is whitespace-collapsed inside `db`, not at the print site. OCR
-content is mostly newlines; a raw snippet would carry them to stdout and break
+content is mostly newlines. A raw snippet would carry them to stdout and break
 the one-result-per-line contract that both `lq search` and `lq serve` rest on.
 Collapsing here keeps the two commands from each inventing their own version.
 
@@ -253,7 +253,7 @@ updated against the pages about to be written out.
 
 **This is a space operation, not a speed one.** Measured yield tracks how
 churned the file is: 9.78% reclaimed on a long-lived 19,839-image index, 3.00%
-on a freshly built one. Query latency does not move either way — the difference
+on a freshly built one. Query latency does not move either way. The difference
 sits inside the ~15% run-to-run spread of a spawn-dominated search. Do not bolt
 it onto the tail of `lq index`: `VACUUM` rewrites the whole database, so a 20k
 image index would pay a full copy of a multi-hundred-MB file for a saving the
@@ -268,7 +268,7 @@ No bypassing.**
   through unchanged.
 - An unbalanced quote would crash the FTS5 parser, so quotes are stripped and
   the input is sanitized like any other.
-- FTS5 barewords allow only alphanumerics; every other token is wrapped in
+- FTS5 barewords allow only alphanumerics. Every other token is wrapped in
   double quotes.
 - One exception: a **trailing `*`** passes through unquoted. It is FTS5's
   prefix operator, and quoting it turns the token into a phrase whose tokenizer
@@ -284,7 +284,7 @@ test: anything that gets through reaches the FTS5 parser as syntax, not text.
 
 ## `lensquery::fuzzy`
 
-The edit-distance half of `--fuzzy`. It knows nothing about SQLite; `db` owns
+The edit-distance half of `--fuzzy`. It knows nothing about SQLite. `db` owns
 the vocabulary walk and calls in here to decide what counts as near.
 
 ```rust
@@ -300,17 +300,17 @@ pub fn stem_distance_within(query: &str, stem: &str, max: u32) -> Option<u32>;
 | --- | --- |
 | `MAX_DISTANCE` | Ceiling on `--fuzzy-distance`. A guard rail, not a recommendation. |
 | `STEM_SUFFIX` | Trailing characters `stem_distance_within` forgives, because the porter vocabulary holds stems. |
-| `budget(len)` | 0 for ≤3 characters, 1 for 4–6, 2 above. Short words are mostly *distinct* words. |
+| `budget(len)` | 0 for up to 3 characters, 1 for 4 to 6, 2 above. Short words are mostly *distinct* words. |
 | `distance_within` | OSA distance after shape folding, or `None` once every alignment exceeds `max`. |
 | `stem_distance_within` | Same, with up to `STEM_SUFFIX` characters free off the end of `query`. |
 
 Contracts:
 
 - **Both sides are folded before they are compared.** Confusions OCR actually
-  makes — `1`/`l`/`i`/`|`, `0`/`o`, `rn`/`m`, `cl`/`d` — cost nothing, so they
+  makes (`1`/`l`/`i`/`|`, `0`/`o`, `rn`/`m`, `cl`/`d`) cost nothing, so they
   do not eat the budget a real typo needs. The fold is lossy on purpose.
-- **The fold order is load-bearing.** Ligatures run first, on lowercased text;
-  the single-stroke rules run second. Reversed, the `i` in `invoice` becomes a
+- **The fold order is load-bearing.** Ligatures run first, on lowercased text.
+  The single-stroke rules run second. Reversed, the `i` in `invoice` becomes a
   stroke, that stroke and the `c` before it read as `cl`, and a word containing
   no `cl` collapses to `lnvode`.
 - **`stem_distance_within` is one-directional.** `stem` is the indexed side,
@@ -324,18 +324,18 @@ Contracts:
 
 ## `lensquery::ocr`
 
-### The three-state result — frozen
+### The three-state result (frozen)
 
 ```rust
 pub enum Ocr {
     Text(String),  // non-empty recognized text
-    Empty,         // image read fine, held no text — "" IS written to the DB
-    Failed,        // decode or engine failure — NO DB row is written
+    Empty,         // image read fine, held no text: "" IS written to the DB
+    Failed,        // decode or engine failure: NO DB row is written
 }
 ```
 
 **Never collapse these into two cases.** `Empty` means "we looked and there is
-nothing", which is a cacheable answer; `Failed` means "we do not know", which
+nothing", which is a cacheable answer. `Failed` means "we do not know", which
 must be retried on the next run. Merging them either re-OCRs blank images
 forever or permanently hides failures.
 
@@ -386,25 +386,25 @@ pub const DEFAULT_THOROUGH_TRIGGER_WORDS: usize = 3;
 `Engine` is the backend boundary. Implementations are shared between workers,
 keep expensive handles thread-local, and must return all three `Ocr` states
 honestly. `confidence_support()` is explicit because not every recognizer has a
-word-level score comparable to Tesseract's; the CLI refuses a positive
+word-level score comparable to Tesseract's. The CLI refuses a positive
 `--min-conf` for `Unavailable` rather than silently ignoring the setting.
 
 `engine("auto")`, `engine("tesseract")`, and the legacy `engine("dll")` alias
 all select Tesseract in v0.1.0. Unknown names and the unimplemented `cli`
-backend return `None`; selection never silently falls back.
+backend return `None`. Selection never silently falls back.
 
 `extract_text_timed_with_engine` is the real implementation and the one the
-indexer runs in production; the other three entry points are thin wrappers.
+indexer runs in production. The other three entry points are thin wrappers.
 Four `Instant::now()` calls
 against a ~250 ms image are unmeasurable, and keeping two copies of the
 pipeline would let them drift.
 
-`extract_text` **never panics** — every failure path returns `Ocr::Failed`.
+`extract_text` **never panics**. Every failure path returns `Ocr::Failed`.
 
 `thorough` is the opt-in two-arm mode: when the primary sparse-text pass yields
 `thorough_trigger_words` words or fewer, the same pixel buffer is re-read at
 `PSM_UNIFORM_BLOCK` and the union of both arms' words is returned. A failing
-second arm **never** downgrades a successful primary result — it degrades to
+second arm **never** downgrades a successful primary result. It degrades to
 the primary text. `thorough_trigger_words` is inert unless `thorough` is set.
 
 ### Pipeline constants (measured, see [benchmarks.md](benchmarks.md))
@@ -421,8 +421,8 @@ allocation). `ImageReader` defaults to *no* limits, so a corrupt or hostile
 header can otherwise ask for an unbounded allocation.
 
 The grayscale scratch buffer is a `thread_local` reused across every image the
-thread OCRs. It never escapes `extract_text_timed` — the function returns an
-owned `String` — so the zero-copy handling is invisible at this boundary and
+thread OCRs. It never escapes `extract_text_timed`, which returns an
+owned `String`, so the zero-copy handling is invisible at this boundary and
 **no signature here moves because of it**. Thread-local rather than a
 parameter, because the indexer runs one OCR thread per worker and they must not
 share it.
@@ -431,7 +431,7 @@ share it.
 
 ## `lensquery::tess`
 
-Runtime `dlopen` of libtesseract via `libloading` — never build-time linking.
+Runtime `dlopen` of libtesseract via `libloading`, never build-time linking.
 That is what lets `cargo install lensquery` succeed on a machine with no
 Tesseract, and lets `lq doctor` explain the situation instead of the binary
 failing to start. See
@@ -475,18 +475,18 @@ fails initialization.
 `Some("")` means the page was read successfully and contained nothing worth
 indexing (e.g. every word fell below `min_conf`). `None` means engine-level
 failure. The caller must map these to `Ocr::Empty` and `Ocr::Failed`
-respectively — see the three-state contract above.
+respectively (see the three-state contract above).
 
-`min_conf` is a word-confidence floor (0–100). `0` keeps everything and takes
+`min_conf` is a word-confidence floor (0 to 100). `0` keeps everything and takes
 the cheaper whole-page text path.
 
-`psm` re-modes the calling thread's cached engine **in place** — no re-init, so
-no model reload — and it stays on that mode until a call asks for another.
+`psm` re-modes the calling thread's cached engine **in place**, with no re-init and
+no model reload. It stays on that mode until a call asks for another.
 
 **`init_process_env()` must be called from `main`, before any thread is
 spawned.** It sets `OMP_THREAD_LIMIT=1` if unset. The library load happens
 inside a `OnceLock` initialiser reached from whichever worker OCRs first, while
-other workers are already running; `setenv` there mutates a process-global
+other workers are already running. `setenv` there mutates a process-global
 table another thread may be reading, which is a data race, not merely a race on
 a value (on glibc a concurrent `setenv` can free the block a `getenv` caller is
 still reading). The `OnceLock` serialises its own initialiser, not the rest of
@@ -497,15 +497,15 @@ on the main thread before exit.** Tesseract's C++ static destructors run during
 library teardown and race the automatic drop of a thread-local engine, printing
 spurious ObjectCache "LEAK" warnings for a run that actually succeeded.
 
-The load is attempted exactly once per process and **failure is cached** — a
+The load is attempted exactly once per process and **failure is cached**. A
 load that failed once fails the same way every time, and retrying per image
 would be tens of thousands of pointless `dlopen` calls.
 
 `attempts()` is the full resolution trail in the order tried, kept for the life
 of the process so `doctor` can show every path and why each was rejected.
 "libtesseract not found" is the single most likely first-run failure, and the
-two most common causes — wrong architecture, and a missing dependency of
-libtesseract's own — both *look* like absence.
+two most common causes, wrong architecture and a missing dependency of
+libtesseract's own, both *look* like absence.
 
 Candidate filenames, in order:
 
@@ -516,7 +516,7 @@ Candidate filenames, in order:
 | other | `libtesseract.so.5`, `libtesseract.so` |
 
 `LENSQUERY_TESSERACT_LIB` names a library file directly and bypasses the search
-entirely — the escape hatch for a Nix store path, a custom build, or a
+entirely. It is the escape hatch for a Nix store path, a custom build, or a
 container.
 
 `tessdata_path()` returns `TESSDATA_PREFIX` if set, **as-is, even if it does
@@ -551,7 +551,7 @@ pub fn discover(root: &Path) -> Vec<(PathBuf, f64)>;
 ```
 
 `IndexOptions` replaced ten positional parameters, four of which were bare
-`bool`/`&str` — a transposed pair compiled cleanly and silently changed what
+`bool`/`&str`. A swapped pair compiled cleanly and silently changed what
 the run did. Construct from `Default` and override what matters.
 
 ### Contracts
@@ -562,28 +562,28 @@ the run did. Construct from `Default` and override what matters.
 - **Worker callables are module-level functions**, never closures or methods
   captured into the pool.
 - `Progress::Start` fires once with the number of images that will be
-  processed; `Progress::Advance` fires after each batch commits, carrying that
+  processed. `Progress::Advance` fires after each batch commits, carrying that
   batch's size. Nothing is emitted for skipped or pruned files.
 - `root` is canonicalized **and recased against the filesystem**, so the same
   directory indexed via different CWDs, spellings or letter case stores
   identical path strings and incremental skip keeps working. Recasing is not
   redundant with `canonicalize`: on macOS the latter is `realpath`, which
   returns the caller's casing verbatim on a case-insensitive volume. Only the
-  root is treated this way — every path below it is named by `read_dir` or by
+  root is treated this way. Every path below it is named by `read_dir` or by
   the watcher, which already report the real spelling.
 - The mtime comes free with the directory walk and is carried all the way to
   the writer: **no file is stat'd twice in a run.** Carrying a slightly stale
-  mtime is safe — a file changed mid-run simply re-indexes next run.
+  mtime is safe, because a file changed mid-run simply re-indexes next run.
 - One transaction per batch, so an interrupted run is resumable rather than
   lost.
 - `failed_log` is truncated at start, so it describes *this* run. Each line is
   `path\treason`. Without it a run over tens of thousands of images reports
   failures as a bare count, which is not actionable.
 - `discover` is public so `examples/stage_profile.rs` profiles *the same file
-  set the indexer would index*; a profiler picking files by its own rule would
+  set the indexer would index*. A profiler picking files by its own rule would
   answer a question about a different corpus. On Windows it reports a symlink's
   own mtime rather than its target's, so edits to the target do not re-trigger
-  OCR — `--full-reindex` covers that.
+  OCR. `--full-reindex` covers that.
 
 ### Dry run
 
@@ -621,8 +621,8 @@ pub fn estimate_band(measured_images: Option<u32>) -> f64;
   its front: a date-sorted corpus has its cheap screenshots and its expensive
   photographed pages in different eras, and a sample bunched at one end reads
   the wrong rate.
-- `sample_seconds_per_image` **discards the first image** — it pays the OCR
-  engine's model load — and returns `None` when no image in the sample could be
+- `sample_seconds_per_image` **discards the first image**, which pays the OCR
+  engine's model load. It returns `None` when no image in the sample could be
   read, which the caller reports as a rate rather than silently substituting
   one. It stops early once `SAMPLE_BUDGET_SECONDS` of measuring is spent, but
   never at zero measurements: a corpus can begin with a run of unreadable
@@ -638,7 +638,7 @@ pub fn estimate_band(measured_images: Option<u32>) -> f64;
 ## `lensquery::watch`
 
 Turns filesystem events into indexing work. It decides *which paths to offer*
-and never whether a file needs OCR — that stays in `indexer::index_paths`.
+and never whether a file needs OCR, which stays in `indexer::index_paths`.
 
 ```rust
 pub fn default_workers() -> usize;
@@ -670,19 +670,19 @@ pub enum WatchError { IndexInsideRoot { db, root }, Db(DbError), Notify(notify::
   not a copy. `lq watch` and `lq index` over the same tree produce the same
   database.
 - **Extension filtering happens before anything is stat'd or opened**, against
-  `indexer::is_supported` — the same list the directory walk uses, so no
+  `indexer::is_supported`, the same list the directory walk uses, so no
   format can be indexable but unwatchable.
 - **`Access(_)` events are dropped.** Reads are not changes, and a directory
   someone is browsing must not wake the indexer.
 - **Quiet-period debounce with a ceiling.** Every event restarts the timer, so
-  a burst is one batch however long it runs — up to `MAX_BATCH` (60 s), which
+  a burst is one batch however long it runs, up to `MAX_BATCH` (60 s), which
   exists so a directory under continuous write still makes progress.
 - **A move is a rename, not an OCR job.** A vanished path and an appeared one
   in the same batch are paired by mtime and become one `UPDATE`. A vanished
-  path with no partner is a delete; one that was never indexed is nothing.
-- **`run` refuses to start when the index is inside `root`** — every DB write
+  path with no partner is a delete. One that was never indexed is nothing.
+- **`run` refuses to start when the index is inside `root`**. Every DB write
   (and every `-wal`/`-shm` write) is an event that would arrive back at the
-  loop. The extension filter would drop it today; the guard is against the
+  loop. The extension filter would drop it today. The guard is against the
   design, not one filename.
 - **`default_workers()` is half the cores, minimum 1**, deliberately below
   `index`'s pool: a watcher runs while its user is still working in the tree.
@@ -715,7 +715,7 @@ pub fn load(path: Option<&Path>) -> Result<Config, ConfigError>;
 pub fn expanduser(p: &str) -> PathBuf;
 ```
 
-Default config path is `~/.lensquery/config.toml`; default database is
+Default config path is `~/.lensquery/config.toml`. Default database is
 `~/.lensquery/index.db`.
 
 | Field | Default | TOML location |
@@ -731,11 +731,11 @@ Default config path is `~/.lensquery/config.toml`; default database is
 
 Contracts:
 
-- **A missing config file is not an error** — `load` returns defaults.
+- **A missing config file is not an error.** `load` returns defaults.
 - **Unknown keys are ignored deliberately**, so a config written by a newer
   version does not break an older binary.
-- `min_word_conf` accepts a TOML integer *or* float (custom deserializer);
-  writing `min_word_conf = 40` must not be a parse error.
+- `min_word_conf` accepts a TOML integer *or* float (custom deserializer).
+  Writing `min_word_conf = 40` must not be a parse error.
 - `expanduser` expands a leading `~` only.
 
 ---
@@ -788,8 +788,8 @@ pub fn fetch(pack: &Pack, dir: &Path, offline: bool,
   by name rather than filtering it out. A user who typed it gets told why it was
   wrong. Called from `config::load` and from `cli::cmd_index`.
 - **A download is verified before it is visible.** Bytes go to `<code>.traineddata.part`
-  and are renamed only after the size and SHA-256 both match the manifest entry;
-  a mismatch deletes the file and returns `Error::Checksum`. There is no code
+  and are renamed only after the size and SHA-256 both match the manifest entry.
+  A mismatch deletes the file and returns `Error::Checksum`. There is no code
   path that installs an unverified pack.
 - **The manifest tag is pinned** (`tag = "4.1.0"`). `url` builds
   `{source}/raw/{tag}/{code}.traineddata` from the manifest, never from a
@@ -798,7 +798,7 @@ pub fn fetch(pack: &Pack, dir: &Path, offline: bool,
   to `user_dir()` only when that one is not writable. Tesseract accepts exactly
   one datapath, so installing into the fallback hides the system packs:
   `shadowed_by_install` reports what would be hidden and `adopt` copies those
-  packs across — **after** a successful install, never before, so a failed or
+  packs across **after** a successful install, never before, so a failed or
   offline `lang add` cannot move the search path.
 - **`suggest_from_locale` suggests and returns**, it never installs, and it
   returns `None` when the matching pack is already present.
@@ -806,7 +806,7 @@ pub fn fetch(pack: &Pack, dir: &Path, offline: bool,
   anything other than `0`, `false`, or empty.
 - Everything that touches the network lives behind the **`download` cargo
   feature** (on by default). `--no-default-features` removes `ureq` and `sha2`
-  from the dependency graph entirely; `fetch` then returns `Error::Offline` with
+  from the dependency graph entirely. `fetch` then returns `Error::Offline` with
   the manual-install instructions.
 
 ---
@@ -815,7 +815,7 @@ pub fn fetch(pack: &Pack, dir: &Path, offline: bool,
 
 `pub fn main() -> ExitCode`, plus `src/main.rs` (`lq`) and
 `src/bin/lensquery.rs` (`lensquery`), which are both one line calling it. The
-two binaries are the same program under two names — the short one to type, the
+two binaries are the same program under two names, the short one to type and the
 long one to discover.
 
 ### The output contract
@@ -830,8 +830,8 @@ hides it automatically when stderr is not a terminal.
 | Code | Meaning |
 | --- | --- |
 | 0 | success (including "no results found") |
-| 1 | runtime user error — currently only `search --open` with no results |
-| 2 | environment or usage error — bad argument value, malformed config, schema-version mismatch, missing libtesseract, `compact` with no database |
+| 1 | runtime user error, currently only `search --open` with no results |
+| 2 | environment or usage error: bad argument value, malformed config, schema-version mismatch, missing libtesseract, `compact` with no database |
 
 ### Precedence
 
@@ -841,7 +841,7 @@ CLI flag > config file > built-in default, resolved once per invocation.
 
 Global. `--offline`, or `LENSQUERY_OFFLINE` set to anything but `0`/`false`/empty,
 makes `lq lang add` refuse to reach the network and print the manual-install
-instructions instead. It exists so a user can prove the tool stays local; nothing
+instructions instead. It exists so a user can prove the tool stays local. Nothing
 else in `lq` opens a socket, and `serve` speaks stdin/stdout, not TCP.
 
 ### Commands
@@ -874,7 +874,7 @@ lq lang path
 `lq lang` with no subcommand is `lq lang list`, so the bare word is never an
 error.
 
-`--no-thorough` beats `--thorough` if both are given; without it a config
+`--no-thorough` beats `--thorough` if both are given. Without it a config
 `thorough = true` could not be turned off from the command line at all.
 
 `--engine auto` resolves to Tesseract on every platform in v0.1.0.
@@ -889,11 +889,11 @@ through one `preflight` function, so the two cannot drift into disagreeing
 about what a runnable environment is. A backend reporting
 `ConfidenceSupport::Unavailable` also rejects a positive `--min-conf`.
 
-`lq watch --debounce` accepts 0.1-300 seconds; anything else is exit 2. `lq
+`lq watch --debounce` accepts 0.1-300 seconds. Anything else is exit 2. `lq
 watch` refuses to start if `--db` resolves inside the watched directory, also
 exit 2.
 
-### Result line shape — frozen
+### Result line shape (frozen)
 
 ```
 [<score>\t]<path>[\t<snippet>]
@@ -901,10 +901,10 @@ exit 2.
 
 Field order is fixed, so a caller can split on `\t` knowing only which flags it
 passed. `<score>` appears only with `-v`/`--verbose`, formatted `{:.4}`.
-`<snippet>` appears unless `--no-snippet` is given — `lq search` prints the
+`<snippet>` appears unless `--no-snippet` is given. `lq search` prints the
 excerpt by default, `lq serve` does not (its contract is one path per line, and
 a client opts in with `:snippet on`). The snippet is whitespace-collapsed
-in `db`, so it can never introduce a second line — which in `serve` would also
+in `db`, so it can never introduce a second line. In `serve` that would also
 mean a spurious block terminator.
 
 Empty results print `No results found.` to **stdout** and exit 0, followed by
@@ -916,8 +916,8 @@ one, and nothing after `--substring`, which is the end of the line. With
 ### `--json`
 
 `search`, `status`, and `doctor` take `--json`. `search` emits **JSON Lines**
-(one object per result, no enclosing array) so it stays streamable; `status`
-and `doctor` emit one object. In this mode **only JSON reaches stdout** — the
+(one object per result, no enclosing array) so it stays streamable. `status`
+and `doctor` emit one object. In this mode **only JSON reaches stdout**. The
 `No results found.` line moves to stderr and an empty result set is an empty
 stream, still exit 0. Field order is part of the format and the schema is
 documented in [json-output.md](json-output.md): adding a field is
@@ -943,7 +943,7 @@ either the `status` block or `db_status: not_initialized`. The facts are
 gathered once by a private `doctor()` and handed to one of two renderers, so
 the text and `--json` forms cannot describe different machines.
 
-`tessdata_install_dir` is where `lq lang add` would write — the same directory
+`tessdata_install_dir` is where `lq lang add` would write. That is the same directory
 as `tessdata_path` when that one is writable, otherwise the per-user fallback,
 or `<none>` when neither can be determined.
 
@@ -956,10 +956,10 @@ same `key: value` contract.
 `index` prints one summary line:
 `Summary: N indexed, N updated, N skipped, N failed, N deleted (in T.Ts)`.
 
-### `lq serve` — the line protocol
+### `lq serve`: the line protocol
 
-`lq search` pays a fresh process spawn per query — measured at 36.3 ms, none of
-it search, against a query that itself costs single-digit milliseconds. That
+`lq search` pays a fresh process spawn per query, measured at 36.3 ms with none of
+it spent on search, against a query that itself costs single-digit milliseconds. That
 floor is process spawn plus dynamic linking, so no amount of work inside
 `search` can move it. `serve` pays it once and then answers on an already-open
 connection.
@@ -975,7 +975,7 @@ blank line**, so a client reads until blank without counting:
 | `:fuzzy on` / `:fuzzy off` | switch typo tolerance on and off |
 | `:substring on` / `:substring off` | switch trigram/porter matching |
 | `:snippet on` / `:snippet off` | append the matched excerpt to each line |
-| anything else | a query; matching result lines, one per line |
+| anything else | a query: matching result lines, one per line |
 
 - Paths are never empty, so a blank line is unambiguously a terminator.
 - **A bad directive or a failed query reports to stderr and still emits its
@@ -988,22 +988,22 @@ blank line**, so a client reads until blank without counting:
   process the client is still talking to.
 - Consequence of the `:` prefix: a query cannot begin with a colon. FTS5 has no
   leading-colon syntax, so nothing searchable is lost.
-- `-v` is start-only — there is no `:verbose` directive.
-- Exit 0 on EOF or `:quit`; exit 2 when the database cannot be opened.
+- `-v` is start-only. There is no `:verbose` directive.
+- Exit 0 on EOF or `:quit`. Exit 2 when the database cannot be opened.
 
 ---
 
 ## Cross-cutting rules
 
-- **All SQL in `db`**; all user input through `build_fts5_query`.
+- **All SQL in `db`**. All user input through `build_fts5_query`.
 - **The three OCR states stay three.**
-- **`osd` is never a language** — `lang::validate` rejects it by name.
+- **`osd` is never a language.** `lang::validate` rejects it by name.
 - **No pack is installed without a checksum match** against the pinned manifest.
 - **WAL on every `connect()`.**
 - **`models` fields are additive-only.**
-- `panic = "unwind"` in the release profile is required — the indexer wraps
+- `panic = "unwind"` in the release profile is required. The indexer wraps
   each image in `catch_unwind`, and `panic = "abort"` would turn one bad image
   into a lost run.
-- `--fuzzy` is **typo tolerance** — bounded edit distance over the term
+- `--fuzzy` is **typo tolerance**: bounded edit distance over the term
   dictionary, with OCR shape confusions folded out. `--substring` is the
   trigram infix match. The two are mutually exclusive and clap enforces it.

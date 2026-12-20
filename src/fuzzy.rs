@@ -1,8 +1,8 @@
 //! Typo tolerance for `lq search --fuzzy`: how near two words have to be
 //! before one is offered as a correction of the other.
 //!
-//! This module is pure — it knows nothing about SQLite or FTS5. [`crate::db`]
-//! owns the vocabulary lookup and the query rewriting; everything here is
+//! This module is pure. It knows nothing about SQLite or FTS5. [`crate::db`]
+//! owns the vocabulary lookup and the query rewriting. Everything here is
 //! string arithmetic over two words, so it is cheap to test exhaustively.
 //!
 //! Distance is measured on a *canonical* form rather than on the raw text.
@@ -10,7 +10,7 @@
 //! shape confusions, and treating those as free is what separates "the engine
 //! misread this word" from "the user typed a different word". `1nvo1ce` and
 //! `invoice` are the same word seen through a bad scan and come out at
-//! distance 0; `invoice` and `invoke` are two words and stay apart.
+//! distance 0. `invoice` and `invoke` are two words and stay apart.
 
 /// The largest edit budget `--fuzzy-distance` will accept.
 ///
@@ -24,7 +24,7 @@ pub const MAX_DISTANCE: u32 = 3;
 ///
 /// Short words are mostly *distinct* words: at four characters a single edit
 /// already reaches dozens of unrelated entries, and at three it reaches most
-/// of the alphabet. Long words are the opposite — they carry enough signal
+/// of the alphabet. Long words are the opposite: they carry enough signal
 /// that two edits still name the same word. So the budget scales with length
 /// instead of being one number for every query.
 pub fn budget(len: usize) -> u32 {
@@ -39,7 +39,7 @@ pub fn budget(len: usize) -> u32 {
 ///
 /// Porter strips a suffix and leaves a prefix: `invoice` is indexed as
 /// `invoic`, `balance` as `balanc`. Two characters covers `-e`, `-s`, `-es`,
-/// `-ed` and — with the doubled consonant collapsed — `-ing` on the words this
+/// `-ed` and (with the doubled consonant collapsed) `-ing` on the words this
 /// matters for. It is deliberately not larger: every character forgiven here
 /// is a character that stops distinguishing one word from another.
 pub const STEM_SUFFIX: usize = 2;
@@ -63,7 +63,7 @@ pub fn distance_within(query: &str, candidate: &str, max: u32) -> Option<u32> {
 /// [`STEM_SUFFIX`] characters may be dropped from the end of `query` for free,
 /// and the best of those alignments wins.
 ///
-/// The forgiveness is one-directional and therefore so is this function —
+/// The forgiveness is one-directional and therefore so is this function:
 /// `stem` is the indexed side, `query` is the typed side, and swapping them
 /// asks a different question.
 pub fn stem_distance_within(query: &str, stem: &str, max: u32) -> Option<u32> {
@@ -76,7 +76,7 @@ pub fn stem_distance_within(query: &str, stem: &str, max: u32) -> Option<u32> {
 ///
 /// Two kinds of confusion, in the order they have to run. First the ligature
 /// rules, on lowercased but otherwise untouched text: `rn` reads as `m`, `cl`
-/// as `d`, `vv` as `w`. Then the stroke rules — `I`, `l`, `1`, `|` and, once a
+/// as `d`, `vv` as `w`. Then the stroke rules: `I`, `l`, `1`, `|` and, once a
 /// low-resolution scan loses the dot, `i` are all one vertical mark.
 ///
 /// Running the ligatures first is what keeps them honest. Folded the other way
@@ -85,8 +85,8 @@ pub fn stem_distance_within(query: &str, stem: &str, max: u32) -> Option<u32> {
 /// collapses to `lnvode`. Ligatures are about the shapes *as written*, so they
 /// get the text as written.
 ///
-/// This is deliberately lossy in both directions — `2024` folds to `zoz4`, and
-/// `in` and `ln` become the same two letters — and that is fine: both sides of
+/// This is deliberately lossy in both directions: `2024` folds to `zoz4`, and
+/// `in` and `ln` become the same two letters. That is fine, because both sides of
 /// every comparison are folded the same way, so the only pairs it brings
 /// together are pairs a scanner really does confuse.
 fn canonical(s: &str) -> Vec<char> {
@@ -115,7 +115,7 @@ fn canonical(s: &str) -> Vec<char> {
 /// previous rows instead of the whole matrix.
 ///
 /// `free_tail` is how many characters may be cut off the end of `a` at no
-/// cost. Zero is the plain distance — the answer in the bottom-right cell.
+/// cost. Zero is the plain distance, the answer in the bottom-right cell.
 /// Anything higher takes the best of the last `free_tail + 1` cells of the
 /// final column, each of which is a prefix of `a` measured against all of `b`.
 fn osa_within(a: &[char], b: &[char], max: usize, free_tail: usize) -> Option<usize> {
@@ -269,7 +269,7 @@ mod tests {
 
     #[test]
     fn the_free_tail_does_not_stretch_past_two_characters() {
-        // `-es` is inside the allowance and costs nothing; `-ing` is not.
+        // `-es` is inside the allowance and costs nothing. `-ing` is not.
         assert_eq!(stem_distance_within("invoices", "invoic", 0), Some(0));
         assert_eq!(stem_distance_within("invoicing", "invoic", 0), None);
         assert_eq!(stem_distance_within("invoicing", "invoic", 1), Some(1));

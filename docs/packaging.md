@@ -3,9 +3,9 @@
 Everything here is driven by [`cargo-dist`](https://opensource.axo.dev/cargo-dist/).
 Two files hold the whole configuration:
 
-- [`dist-workspace.toml`](../dist-workspace.toml) — targets, installers, tap.
-- [`.github/workflows/release.yml`](../.github/workflows/release.yml) —
-  **generated**. Never hand-edit it; regenerate instead.
+- [`dist-workspace.toml`](../dist-workspace.toml): targets, installers, tap.
+- [`.github/workflows/release.yml`](../.github/workflows/release.yml) is
+  **generated**. Never hand-edit it. Regenerate instead.
 
 ```console
 $ dist generate      # after any edit to dist-workspace.toml
@@ -17,7 +17,7 @@ stale `release.yml` fails CI rather than surfacing at tag time.
 
 ## Cutting a release
 
-1. `CHANGELOG.md` — move `[Unreleased]` into a real version heading with a
+1. `CHANGELOG.md`: move `[Unreleased]` into a real version heading with a
    date. `cargo-dist` reads the section for the version being tagged and uses
    it as the GitHub Release body. An empty section means an empty release page.
 2. Bump `version` in `Cargo.toml`, then `cargo check` so `Cargo.lock` follows.
@@ -32,17 +32,17 @@ stale `release.yml` fails CI rather than surfacing at tag time.
    installers, and checksums, and creates the GitHub Release.
 
 The tag must match the version in `Cargo.toml`. `dist` refuses to run
-otherwise, which is the intended behaviour — a mismatched tag is how you end up
+otherwise, which is the intended behaviour. A mismatched tag is how you end up
 with a `v0.2.0` release containing a `0.1.0` binary.
 
 ## What a release contains
 
-Per target, a `.tar.xz` (`.zip` on Windows) holding both binaries — `lq` and
-`lensquery` — plus `README.md`, `CHANGELOG.md`, and `LICENSE`. Alongside them:
+Per target, a `.tar.xz` (`.zip` on Windows) holding both binaries (`lq` and
+`lensquery`) plus `README.md`, `CHANGELOG.md`, and `LICENSE`. Alongside them:
 
-- `lensquery-installer.sh` / `lensquery-installer.ps1` — fetch the right
+- `lensquery-installer.sh` / `lensquery-installer.ps1` fetch the right
   archive for the machine and unpack it into the Cargo bin directory.
-- `lensquery.rb` — the Homebrew formula (see below).
+- `lensquery.rb`: the Homebrew formula (see below).
 - `sha256.sum` plus a `.sha256` next to every artifact.
 - `source.tar.gz` and its checksum.
 
@@ -60,7 +60,7 @@ Per target, a `.tar.xz` (`.zip` on Windows) holding both binaries — `lq` and
 always fails, and every OCR call in this program goes through `dlopen`
 (see [ADR 0005](decisions/0005-runtime-dlopen-tesseract.md)). Such a build
 would compile cleanly, ship, and then report "no Tesseract library found" on
-every machine — a worse outcome than not offering it. The glibc build covers
+every machine. A worse outcome than not offering it. The glibc build covers
 the same users.
 
 **Nothing bundles `libtesseract`.** It would pull in Leptonica and its image
@@ -72,10 +72,10 @@ Revisit only if install friction becomes the top complaint.
 ### The `dist` profile
 
 `[profile.dist]` in `Cargo.toml` inherits `release` and overrides nothing.
-`cargo-dist`'s own template downgrades to `lto = "thin"` to save CI minutes;
-we do not, because then the binary handed to users would be a different build
+`cargo-dist`'s own template downgrades to `lto = "thin"` to save CI minutes.
+We do not, because then the binary handed to users would be a different build
 from the one `cargo install lensquery` produces. `panic = "unwind"` is
-inherited and must stay — the per-image `catch_unwind` in the indexer is inert
+inherited and must stay. The per-image `catch_unwind` in the indexer is inert
 under `abort`.
 
 ## Channels
@@ -83,13 +83,13 @@ under `abort`.
 ### cargo
 
 The reference channel. `cargo install lensquery` builds from source with the
-`release` profile and needs nothing but a Rust toolchain — Tesseract is not a
+`release` profile and needs nothing but a Rust toolchain. Tesseract is not a
 build dependency.
 
 ### The installer scripts
 
 Second-best default, and the one the README leads with for people without a
-Rust toolchain. They are generated, versioned, and hash-checked by `dist`; there
+Rust toolchain. They are generated, versioned, and hash-checked by `dist`. There
 is nothing to maintain.
 
 ### Homebrew
@@ -112,18 +112,18 @@ failed jobs.
 
 Not set up. It needs a manifest PR to
 [`microsoft/winget-pkgs`](https://github.com/microsoft/winget-pkgs) with a
-stable download URL and hash — both of which exist as soon as the first release
+stable download URL and hash, both of which exist as soon as the first release
 is published. After that it can be automated by adding
 [`vedantmgoyal/winget-releaser`](https://github.com/vedantmgoyal9/winget-releaser)
 as a job triggered on release publish.
 
 winget has no dependency mechanism, so the Tesseract requirement has to be
-stated in the release notes; `lq doctor` is what catches it on the machine.
+stated in the release notes. `lq doctor` is what catches it on the machine.
 
 ### Distro packaging (AUR, deb, rpm, nixpkgs)
 
-Deliberately not pursued. Ship a good tarball and the installer script;
-packagers appear when there are users, and they maintain their packages better
+Deliberately not pursued. Ship a good tarball and the installer script.
+Packagers appear when there are users, and they maintain their packages better
 than an upstream guessing at each distro's conventions. Adding five packaging
 channels before there is one user is a pre-launch time sink.
 
@@ -139,7 +139,7 @@ read. Keep them saying the same thing.
 `Cargo.toml` already has `description`, `license`, `repository`, `homepage`,
 `readme`, `keywords`, and `categories`. Note that **crates.io caps `keywords` at
 five**, which is why the list is `ocr`, `search`, `tesseract`, `fts5`, `cli`
-rather than everything that fits — `rust` and `offline` are implied by the
+rather than everything that fits. `rust` and `offline` are implied by the
 listing itself and by the categories, so they are the two that got cut.
 
 The GitHub description and topics are set once, after the repository exists:

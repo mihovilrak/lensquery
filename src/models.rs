@@ -41,7 +41,7 @@ pub struct IndexStats {
     pub skipped: u64,
     pub failed: u64,
     pub duration_seconds: f64,
-    /// Stale rows pruned; defaulted for back-compat.
+    /// Stale rows pruned. Defaulted for back-compat.
     #[serde(default)]
     pub deleted: u64,
 }

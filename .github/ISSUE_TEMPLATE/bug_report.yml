@@ -62,7 +62,7 @@ body:
       label: How to reproduce
       description: >
         Best case, a repro against the committed fixtures in `tests/fixtures/`.
-        If it needs a particular image, describe it — do not upload anything
+        If it needs a particular image, describe it. Do not upload anything
         private.
     validations:
       required: false

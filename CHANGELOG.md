@@ -40,7 +40,7 @@ directory of images, in one binary.
 
 - A public `ocr::Engine` backend trait, with explicit three-state results,
   layout intent, word-confidence capability, availability, and per-thread
-  shutdown. Tesseract is the v0.1.0 default behind `auto`; `--engine
+  shutdown. Tesseract is the v0.1.0 default behind `auto`. `--engine
   tesseract` selects it explicitly, and the shared conformance gate runs every
   synthetic fixture plus empty and failed-image cases.
 
@@ -49,15 +49,15 @@ directory of images, in one binary.
   3 s, forced out after 60 s so a continuous burst still makes progress) and
   the resulting batch goes to the same `index_paths` call `lq index` uses, so
   watch mode is not a second indexing path. A move inside the watched tree is
-  detected by mtime pairing and costs one `UPDATE` with no OCR; a vanished
+  detected by mtime pairing and costs one `UPDATE` with no OCR. A vanished
   file is dropped from the index. `--workers` defaults to **half** the cores
   rather than all of them, because a watcher runs while its user is still
   working in the directory. Refuses to start when the index would live inside
-  the watched tree (exit 2) — that is a feedback loop. Foreground only, with
+  the watched tree (exit 2), because that is a feedback loop. Foreground only, with
   supervisor recipes for systemd, launchd, and Task Scheduler in
   [docs/watch.md](docs/watch.md).
 
-- `lq index --dry-run` — exact counts and a time estimate before committing to
+- `lq index --dry-run`: exact counts and a time estimate before committing to
   an hour of CPU. Prints how many images would be OCR'd, how many would be
   skipped on mtime, and an estimated wall time on the worker count that would
   be used, then exits without writing a database. The rate is measured on the
@@ -86,22 +86,22 @@ directory of images, in one binary.
   disarm the per-image `catch_unwind` that keeps one bad file from ending a
   multi-hour index run.
 
-- `lq index <dir>` — recursive OCR indexing with incremental `mtime` skip,
+- `lq index <dir>`: recursive OCR indexing with incremental `mtime` skip,
   parallel workers, per-image failure isolation, and a resumable per-batch
   transaction. Flags: `--db`, `--full-reindex`, `--lang`, `--workers`,
   `--min-conf`, `--thorough`, `--no-thorough`, `--thorough-trigger-words`,
   `--failed-log`, `-v`.
-- `lq search <query>` — BM25-ranked search over an SQLite FTS5 index, with
+- `lq search <query>`: BM25-ranked search over an SQLite FTS5 index, with
   `--limit`, `--open`, and `-v` for scores. Output is tab-separated and greppable. The matched excerpt is
-  printed **by default**; `--no-snippet` gives paths only and `--snippet`
+  printed **by default**. `--no-snippet` gives paths only and `--snippet`
   names the default explicitly. (Settled before 0.1.0 shipped, so it is a
   default and never a breaking change. `lq serve` keeps snippets off unless
-  asked — its contract is one path per line.)
+  asked, because its contract is one path per line.)
 - `--json` on `search`, `status`, and `doctor`. JSON Lines for `search` (one
   object per hit, so it streams into `jq` unbuffered), a single object for
-  `status` and `doctor`. Only JSON goes to stdout in this mode; the human
+  `status` and `doctor`. Only JSON goes to stdout in this mode. The human
   lines move to stderr. Schema: [docs/json-output.md](docs/json-output.md).
-- `files.lang` — the Tesseract language string that produced each row's text,
+- `files.lang`: the Tesseract language string that produced each row's text,
   surfaced as `lang` in JSON results. Added to existing indexes in place: a
   purely additive column, so no `SCHEMA_VERSION` bump and no re-index.
 - Two kinds of approximate matching, which are not the same question and
@@ -110,22 +110,22 @@ directory of images, in one binary.
   word, and searches for that too, with the confusions OCR actually makes (`1`
   for `l`, `rn` for `m`) folded out for free. The budget scales with word
   length and `--fuzzy-distance N` overrides it. An exact hit is returned
-  without widening; a miss uses the single nearest correction, preferring the
+  without widening. A miss uses the single nearest correction, preferring the
   rarer term on a tie. This corpus-gated policy scored 0.691 findability and
   0.786 retrieval precision, versus the rejected broad expansion's 0.102
   precision. A quoted phrase is never widened. `--substring` is the
-  trigram index — `nvoi` finds `invoice` from the middle of the word, which no
+  trigram index: `nvoi` finds `invoice` from the middle of the word, which no
   edit distance will do. See
   [docs/decisions/0007-fuzzy-vocabulary-walk.md](docs/decisions/0007-fuzzy-vocabulary-walk.md).
 
-- `lq serve` — one warm process answering queries from stdin, to skip the
+- `lq serve`: one warm process answering queries from stdin, to skip the
   ~36 ms process-spawn floor that dominates repeated one-shot searches.
   Directives: `:limit N`, `:fuzzy on|off`, `:substring on|off`,
   `:snippet on|off`, `:quit`.
-- `lq status` — file count, database size, last-indexed time.
-- `lq compact` — `PRAGMA optimize` plus `VACUUM`. A space feature, not a
+- `lq status`: file count, database size, last-indexed time.
+- `lq compact`: `PRAGMA optimize` plus `VACUUM`. A space feature, not a
   speed feature.
-- `lq doctor` — resolved Tesseract library plus every candidate path tried in
+- `lq doctor`: resolved Tesseract library plus every candidate path tried in
   order, language packs, `TESSDATA_PREFIX`, database path, schema version,
   applied PRAGMAs. The thing to paste into a bug report.
 - Runtime `dlopen` of libtesseract, so `cargo install lensquery` succeeds on a

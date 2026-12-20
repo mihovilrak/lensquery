@@ -1,4 +1,4 @@
-# 0007 — Typo tolerance comes from walking the FTS5 vocabulary
+# 0007. Typo tolerance comes from walking the FTS5 vocabulary
 
 - **Status:** Accepted
 - **Date:** 2026-08-20
@@ -15,14 +15,14 @@ called it out as the last feature gap that would generate support mail.
 The three options 0002 rejected were rejected on Python-era grounds. Two of
 them still do not fit: a loadable C tokenizer breaks the single-binary promise,
 and a precomputed BK-tree is storage we would have to migrate every existing
-index onto. The third — post-filtering candidates by edit distance — was
+index onto. The third. Post-filtering candidates by edit distance. Was
 rejected because `rapidfuzz` was a dependency and Python was slow. Neither is
 true any more.
 
 What changed is that the candidate set does not have to come from the result
 rows at all. FTS5 already keeps a sorted term dictionary for every index it
 builds, and `fts5vocab` exposes it as an ordinary table. The words are already
-there; nothing has to be computed, stored, or migrated to read them.
+there. Nothing has to be computed, stored, or migrated to read them.
 
 ## Decision
 
@@ -47,17 +47,17 @@ Four things keep it cheap and predictable:
   typed word are free. Without that, every query pays for a suffix the stemmer
   removed and nobody got wrong.
 - **Shapes are folded before the comparison.** `1`, `l`, `|` and a dotless `i`
-  are one stroke; `rn` is `m`, `cl` is `d`, `vv` is `w`. An OCR misread costs
+  are one stroke. `rn` is `m`, `cl` is `d`, `vv` is `w`. An OCR misread costs
   nothing, which is the difference between typo tolerance and *scan* tolerance.
 - **Only the nearest tier is eligible, with one candidate per word.** Ties go
   to the rarer indexed term: OCR corruptions are usually sparse, while picking
   a common near word produces a page of unrelated hits.
 
-Distance is optimal string alignment — Damerau-Levenshtein without the repeated
-edits — hand-rolled in [src/fuzzy.rs](../../src/fuzzy.rs), abandoned as soon as
+Distance is optimal string alignment (Damerau-Levenshtein without the repeated
+edits), hand-rolled in [src/fuzzy.rs](../../src/fuzzy.rs), abandoned as soon as
 every path in a row exceeds the budget. No new dependency.
 
-`--fuzzy-distance N` overrides the budget; `0` is a plain search.
+`--fuzzy-distance N` overrides the budget. `0` is a plain search.
 
 ## Consequences
 
@@ -72,7 +72,7 @@ every path in a row exceeds the budget. No new dependency.
   are already an implicit `AND` in FTS5, but parenthesised groups may not sit
   side by side, so the operator is spelled out. Same meaning, legal grammar.
 - **A quoted phrase is never widened.** The user asked for those words in that
-  order; FTS5 cannot express alternatives inside a phrase and guessing at one
+  order. FTS5 cannot express alternatives inside a phrase and guessing at one
   would answer a different question.
 - **An exact hit is never widened.** The labelled-corpus gate found that
   appending corrections to already useful results bought little findability
@@ -99,8 +99,8 @@ A result was relevant when its corrected label contained the query word.
 
 Fuzzy improves per-image findability over substring by **+0.0645** (95% paired
 bootstrap CI +0.039 to +0.090, p < 0.0001) and over exact search by **+0.0229**
-(CI +0.012 to +0.036, p < 0.0001). The precision cost is explicit and bounded;
-the pre-gate implementation, which appended up to 16 common neighbours even
+(CI +0.012 to +0.036, p < 0.0001). The precision cost is explicit and bounded.
+The pre-gate implementation, which appended up to 16 common neighbours even
 after exact hits, scored only 0.102 precision and was not shipped.
 
 ## Reconsider when

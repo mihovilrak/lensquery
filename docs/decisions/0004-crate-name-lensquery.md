@@ -1,4 +1,4 @@
-# 0004 — Crate is `lensquery`, binary stays `lq`
+# 0004. Crate is `lensquery`, binary stays `lq`
 
 - **Status:** Accepted
 - **Date:** 2026-08-17
@@ -10,8 +10,8 @@ doc, every test, and the author's shell history. Publishing to crates.io
 requires a crate name, and `lq` is already taken by an unrelated package.
 
 Crate name and binary name are independent in Cargo, so the collision does not
-force the command to be renamed — but it does force a decision about what
-appears in `cargo install <name>`, in `use <name>::…`, and on the user's
+force the command to be renamed, but it does force a decision about what
+appears in `cargo install <name>`, in `use <name>::...`, and on the user's
 `$PATH`.
 
 A second, unrelated collision exists downstream: `lq` is a short enough name
@@ -33,8 +33,8 @@ implementation and no risk of the two drifting.
   surprising, so the README says so explicitly rather than letting the user
   discover it.
 - A user who already has a different `lq` gets a silent `$PATH` shadowing
-  conflict — whichever directory comes first wins, in either direction. The
-  README documents this and points at `lensquery` as the unambiguous name;
+  conflict. Whichever directory comes first wins, in either direction. The
+  README documents this and points at `lensquery` as the unambiguous name.
   `lq doctor` is not able to detect it (it cannot know what the user meant).
 - The package name does not match the primary command name, so
   `cargo install lq` installs someone else's crate. Nothing can be done about
@@ -43,4 +43,4 @@ implementation and no risk of the two drifting.
 ## Reconsider when
 
 - The `lq` crate is ever yielded or abandoned. crates.io does not transfer
-  names on request, so this is unlikely; do not plan for it.
+  names on request, so this is unlikely. Do not plan for it.

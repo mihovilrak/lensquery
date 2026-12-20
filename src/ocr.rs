@@ -2,7 +2,7 @@
 //!
 //! `extract_text` decodes an image, runs it through the preprocess pipeline
 //! below, and hands the resulting pixels to an [`Engine`]. Tesseract is the
-//! default backend; the trait keeps preprocessing, indexing, and result
+//! default backend. The trait keeps preprocessing, indexing, and result
 //! semantics independent of any one recognizer.
 //!
 //! **Do not chase resampling parity with other imaging libraries.** Resizing
@@ -10,7 +10,8 @@
 //! the obvious worry is that this costs recall. It was measured against a
 //! hand-labelled corpus at matched configuration: two independent
 //! implementations of this pipeline scored 0.6622 and 0.6617 findability and
-//! agreed exactly on 113 of 140 images — statistically indistinguishable. A
+//! agreed exactly on 113 of 140 images, which is statistically
+//! indistinguishable. A
 //! port of somebody else's resampling code buys nothing and was abandoned on
 //! that evidence. Reopen it only with new measurements, not with a new
 //! intuition.
@@ -24,10 +25,10 @@ use std::path::Path;
 use image::imageops::FilterType;
 use image::{DynamicImage, GrayImage, RgbImage};
 
-/// Three-value OCR result — never collapse the cases (frozen contract).
+/// Three-value OCR result. The cases must never collapse (frozen contract).
 ///
-/// `Text` = non-empty recognized text; `Empty` = the image was read but held no
-/// text (`""`, still written to the DB); `Failed` = engine/decoding failure
+/// `Text` = non-empty recognized text. `Empty` = the image was read but held no
+/// text (`""`, still written to the DB). `Failed` = engine/decoding failure
 /// (`None`, no DB row written).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ocr {
@@ -110,8 +111,8 @@ pub fn default_engine() -> &'static dyn Engine {
 /// Upscale below this width (Tesseract reads small text poorly).
 const MIN_WIDTH: u32 = 1000;
 /// Target width when upscaling. 1200 rather than the 1500 this started at:
-/// measured indistinguishable on findability (0.674 vs 0.678) for ~23% less OCR
-/// time. Not upscaling at all *is* a real loss — see
+/// measured indistinguishable on findability (0.674 vs 0.678) for about 23% less OCR
+/// time. Not upscaling at all *is* a real loss, see
 /// [benchmarks](../docs/benchmarks.md) §3.
 const UPSCALE_WIDTH: u32 = 1200;
 /// Downscale above this width (diminishing recall, rising cost).
@@ -132,34 +133,35 @@ pub const DEFAULT_THOROUGH_TRIGGER_WORDS: usize = 3;
 /// Hard pixel-dimension cap fed to the decoder. `ImageReader` defaults to
 /// *no* limits, so a corrupt or hostile header (a "decompression bomb": tiny
 /// file, enormous declared dimensions) can make the decoder allocate until the
-/// process dies — which at 20k images means losing a multi-hour run to one bad
-/// file. 32768 is far above any real photo or screenshot; anything past it is
+/// process dies. At 20k images that means losing a multi-hour run to one bad
+/// file. 32768 is far above any real photo or screenshot. Anything past it is
 /// `Ocr::Failed`, an outcome the caller already handles.
 const MAX_DECODE_DIMENSION: u32 = 32_768;
-/// Decoder allocation ceiling in bytes (512 MiB — the `image` crate's own
-/// `Limits::default()` value). A 100-megapixel RGB source needs ~300 MB, so
+/// Decoder allocation ceiling in bytes (512 MiB, the `image` crate's own
+/// `Limits::default()` value). A 100-megapixel RGB source needs about 300 MB, so
 /// this clears real inputs with room to spare while bounding the damage a
 /// malformed one can do. Non-strict: some decoders ignore it, which is why the
 /// dimension cap above is set as well.
 const MAX_DECODE_ALLOC: u64 = 512 * 1024 * 1024;
 
-/// Apply the preprocess pipeline into `out`; returns the dimensions of the
+/// Apply the preprocess pipeline into `out`. Returns the dimensions of the
 /// row-major 8-bit grayscale pixels now in `out`, ready to hand straight to
 /// `tess::recognize`.
 ///
 /// Order matches Pillow's `_preprocess`: normalize mode (drop alpha / expand
-/// palette to RGB) → resize in that colour space → convert to grayscale last.
+/// palette to RGB), then resize in that colour space, then convert to grayscale
+/// last.
 ///
 /// Takes the buffer as an out-parameter so a caller indexing 20k images can
 /// hand the same allocation back on every call instead of asking the allocator
-/// for a fresh 1–3 MB and returning it 20k times (see the `LUMA` scratch in
+/// for a fresh 1 to 3 MB and returning it 20k times (see the `LUMA` scratch in
 /// [`extract_text_timed`]). `img` is taken by value, and `into_luma8` /
 /// `into_rgb8` are used over their `to_*` twins, so an image decoded in the
-/// colour space we want is *moved* through the pipeline rather than cloned —
-/// which is the common case for JPEG (RGB8) and most PNG screenshots.
+/// colour space we want is *moved* through the pipeline rather than cloned.
+/// That is the common case for JPEG (RGB8) and most PNG screenshots.
 fn preprocess_into(img: DynamicImage, out: &mut Vec<u8>) -> (u32, u32) {
     // Is the source effectively grayscale? Pillow leaves "L"/"LA" in luma
-    // space; everything colourful (RGB/RGBA/P/CMYK) is worked in RGB then
+    // space. Everything colourful (RGB/RGBA/P/CMYK) is worked in RGB then
     // converted to L at the very end.
     let is_gray = matches!(
         img,
@@ -178,12 +180,12 @@ fn preprocess_into(img: DynamicImage, out: &mut Vec<u8>) -> (u32, u32) {
         // A luma image's own buffer is already byte-for-byte what the engine
         // wants, so it is *moved* into `out`. That donates the caller's
         // scratch allocation to the allocator instead of reusing it, which is
-        // still cheaper than copying the pixels through it; the next colour
+        // still cheaper than copying the pixels through it. The next colour
         // image just grows a fresh scratch.
         *out = buf.into_raw();
         (w, h)
     } else {
-        // Pillow `convert("RGB")` on RGBA drops alpha (no compositing);
+        // Pillow `convert("RGB")` on RGBA drops alpha (no compositing).
         // `into_rgb8` matches that.
         let mut buf: RgbImage = img.into_rgb8();
         if let Some((nw, nh, filter)) = resize_target(buf.width(), buf.height()) {
@@ -200,11 +202,11 @@ fn preprocess_into(img: DynamicImage, out: &mut Vec<u8>) -> (u32, u32) {
 /// to match Pillow's `int(height * ratio)`.
 fn resize_target(width: u32, height: u32) -> Option<(u32, u32, FilterType)> {
     if width < MIN_WIDTH {
-        // BICUBIC upscale — Pillow `Image.Resampling.BICUBIC` ≈ CatmullRom.
+        // BICUBIC upscale. Pillow `Image.Resampling.BICUBIC` is close to CatmullRom.
         let nh = ((height as u64 * UPSCALE_WIDTH as u64) / width as u64) as u32;
         Some((UPSCALE_WIDTH, nh.max(1), FilterType::CatmullRom))
     } else if width > MAX_WIDTH {
-        // LANCZOS downscale — Pillow `Image.Resampling.LANCZOS` ≈ Lanczos3.
+        // LANCZOS downscale. Pillow `Image.Resampling.LANCZOS` is close to Lanczos3.
         let nh = ((height as u64 * MAX_WIDTH as u64) / width as u64) as u32;
         Some((MAX_WIDTH, nh.max(1), FilterType::Lanczos3))
     } else {
@@ -224,7 +226,7 @@ const LUMA_B: u32 = 7471;
 /// `L = (R*19595 + G*38470 + B*7471 + 0x8000) >> 16`.
 ///
 /// Dispatches to an AVX2 implementation when the running CPU has it. That path
-/// is not an approximation of the scalar one — it computes the same integer
+/// is not an approximation of the scalar one. It computes the same integer
 /// expression in 32-bit lanes and is asserted byte-for-byte identical by
 /// `simd_luma_matches_scalar_exactly`. (The 16-bit multiply-high tricks usual
 /// for luma cannot be used here: 38470 exceeds `i16::MAX`, so they would round
@@ -264,10 +266,10 @@ fn luma_scalar_append(src: &[u8], out: &mut Vec<u8>) {
 ///
 /// Each 128-bit half holds 4 pixels (12 bytes), loaded at byte offsets +0 and
 /// +12, so one 256-bit register covers 24 bytes = 8 pixels. Three in-lane
-/// `shuffle_epi8` masks scatter R, G and B into zero-extended 32-bit lanes;
-/// the multiplies and the `+0x8000 >> 16` then run at full 32-bit width, where
+/// `shuffle_epi8` masks scatter R, G and B into zero-extended 32-bit lanes.
+/// The multiplies and the `+0x8000 >> 16` then run at full 32-bit width, where
 /// the largest intermediate (16,744,448) has plenty of headroom. The result is
-/// narrowed back to 8 bytes with two saturating packs — saturation never
+/// narrowed back to 8 bytes with two saturating packs. Saturation never
 /// engages, since every lane is already in 0..=255.
 ///
 /// # Safety
@@ -348,8 +350,8 @@ unsafe fn luma_avx2(src: &[u8], out: &mut Vec<u8>) {
 
 /// Collapse all runs of ASCII/Unicode whitespace to single spaces and trim.
 ///
-/// Tesseract's line and block structure is not information the index can use —
-/// FTS5 tokenizes on whitespace either way — and flattening it keeps stored
+/// Tesseract's line and block structure is not information the index can use.
+/// FTS5 tokenizes on whitespace either way, and flattening it keeps stored
 /// text, snippets, and terminal output on one line.
 fn normalize_whitespace(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -361,7 +363,7 @@ fn normalize_whitespace(text: &str) -> String {
 fn union_words(primary: &str, fallback: &str) -> String {
     // `HashSet`, not `Vec::contains`: membership is checked once per fallback
     // word against every primary word, so the `Vec` form was O(n·m). A dense
-    // screenshot yields a few hundred words per arm — small, but this runs on
+    // screenshot yields a few hundred words per arm. That is small, but this runs on
     // every `--thorough` image and the set version costs nothing extra.
     let mut seen: std::collections::HashSet<String> =
         primary.split_whitespace().map(str::to_lowercase).collect();
@@ -385,8 +387,8 @@ fn decode_limits() -> image::Limits {
 
 /// Wall time in seconds for each stage of one `extract_text` call.
 ///
-/// Exists so the Amdahl question — *how much of an image's cost is the
-/// recognizer, and therefore how much is even available to optimize?* — can be
+/// Exists so the Amdahl question (*how much of an image's cost is the
+/// recognizer, and therefore how much is even available to optimize?*) can be
 /// answered by measurement rather than argument. `examples/stage_profile.rs`
 /// aggregates these. Stages that never ran (decode failed, so nothing was
 /// preprocessed) stay 0.0.
@@ -409,16 +411,16 @@ impl StageTimings {
 
 /// Extract OCR text from an image file.
 ///
-/// `min_conf` is the word-confidence floor (0–100) handed to the engine.
+/// `min_conf` is the word-confidence floor (0 to 100) handed to the engine.
 /// `thorough` enables the opt-in two-arm mode: when the primary sparse-text pass
 /// yields `thorough_trigger_words` words or fewer, the same pixel buffer is
 /// re-read at `PSM_UNIFORM_BLOCK` and the union of both arms' words is returned.
-/// `thorough_trigger_words` is ignored unless `thorough` is set; pass
+/// `thorough_trigger_words` is ignored unless `thorough` is set. Pass
 /// [`DEFAULT_THOROUGH_TRIGGER_WORDS`] for the shipping behaviour.
 ///
 /// Returns `Text` on success, `Empty` when the image held no text, or `Failed`
 /// on any decode/engine error. Never panics. A failing thorough second arm never
-/// downgrades a successful primary result — it degrades to the primary text.
+/// downgrades a successful primary result. It falls back to the primary text.
 pub fn extract_text(
     image_path: &Path,
     lang: &str,
@@ -468,8 +470,8 @@ fn second_arm_wanted(primary: &str, thorough: bool, trigger_words: usize) -> boo
 thread_local! {
     /// Scratch grayscale buffer, reused across every image this thread OCRs.
     ///
-    /// The buffer never escapes [`extract_text_timed`] — the function returns
-    /// an `Ocr`, i.e. an owned `String` — so the whole zero-copy change is
+    /// The buffer never escapes [`extract_text_timed`]. The function returns
+    /// an `Ocr`, i.e. an owned `String`, so the whole zero-copy change is
     /// invisible at the API boundary: no signature in
     /// `docs/api-contracts.md` moves. Thread-local rather than a parameter
     /// because the indexer runs one OCR thread per worker and they must not
@@ -481,7 +483,7 @@ thread_local! {
 
 /// [`extract_text`] plus a per-stage timing split.
 ///
-/// This is the real implementation; `extract_text` is the thin wrapper. Four
+/// This is the real implementation. `extract_text` is the thin wrapper. Four
 /// `Instant::now()` calls against a ~250 ms image are unmeasurable, so the
 /// indexer runs the instrumented path in production rather than keeping two
 /// copies of the pipeline that could drift.
@@ -607,7 +609,7 @@ mod tests {
 
     #[test]
     fn pillow_luma_matches_reference_values() {
-        // Pure white / black / mid grey / a primary — checked against
+        // Pure white / black / mid grey / a primary, checked against
         // Pillow's `Image.convert("L")` formula.
         let img = RgbImage::from_raw(4, 1, vec![255, 255, 255, 0, 0, 0, 128, 128, 128, 255, 0, 0])
             .unwrap();
@@ -622,8 +624,8 @@ mod tests {
     #[test]
     fn simd_luma_matches_scalar_exactly() {
         // The whole case for the SIMD path is that it is not a different
-        // answer, so this compares it to the scalar reference byte for byte —
-        // if it ever diverges, the pixels we hand Tesseract change and every
+        // answer, so this compares it to the scalar reference byte for byte.
+        // If it ever diverges, the pixels we hand Tesseract change and every
         // recall number ever measured stops applying.
         //
         // Lengths sweep 0..64 pixels so the vector body (8 at a time), the
@@ -657,7 +659,7 @@ mod tests {
 
     #[test]
     fn luma_scratch_buffer_survives_reuse() {
-        // The scratch buffer is reused across images; a conversion that
+        // The scratch buffer is reused across images. A conversion that
         // appended instead of replacing would silently prepend the previous
         // image's pixels to the next one's.
         let a = RgbImage::from_raw(2, 1, vec![255, 255, 255, 0, 0, 0]).unwrap();
@@ -772,7 +774,7 @@ mod tests {
     fn undecodable_file_is_failed_not_empty() {
         // Bytes that are not an image at all: a decode failure must surface as
         // `Failed` (no DB row), never `Empty` (a row saying "no text here").
-        // Runs identically with or without libtesseract — it never gets that far.
+        // Runs identically with or without libtesseract. It never gets that far.
         let path = std::env::temp_dir().join(format!("lq_ocr_garbage_{}.png", std::process::id()));
         std::fs::write(&path, b"not an image, just bytes").unwrap();
         assert_eq!(
@@ -785,7 +787,7 @@ mod tests {
     #[test]
     fn timings_stay_zero_for_stages_that_never_ran() {
         // A stage that did not execute must report 0.0, not a fabricated
-        // fraction — the whole point of the split is the *share*, and inventing
+        // fraction. The whole point of the split is the *share*, and inventing
         // preprocess time for images that never got past decode would tilt it.
         let path = std::env::temp_dir().join(format!("lq_ocr_timing_{}.png", std::process::id()));
         std::fs::write(&path, b"not an image, just bytes").unwrap();
@@ -814,7 +816,7 @@ mod tests {
     fn thorough_trigger_is_a_knob_not_a_constant() {
         // The trigger is a knob, not a constant: one primary text falls on
         // either side of the gate depending on the value passed. Raising the
-        // trigger widens the second arm reach; 0 narrows it to "the primary
+        // trigger widens the second arm's reach and 0 narrows it to "the primary
         // found literally nothing".
         let text = "a b c d";
         assert!(!second_arm_wanted(
@@ -830,7 +832,7 @@ mod tests {
     #[test]
     fn thorough_off_ignores_the_trigger_entirely() {
         // A trigger large enough to catch anything must still be inert while
-        // `thorough` is false — the knob widens an opt-in mode, it never enables
+        // `thorough` is false. The knob widens an opt-in mode, it never enables
         // one. Otherwise a config value alone would double indexing cost.
         assert!(!second_arm_wanted("", false, usize::MAX));
         assert!(!second_arm_wanted("a b c", false, 99));

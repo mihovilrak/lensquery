@@ -1,4 +1,4 @@
-# 0006 — Rust-only: the Python implementation is not shipped
+# 0006. Rust-only: the Python implementation is not shipped
 
 - **Status:** Accepted
 - **Date:** 2026-08-17
@@ -18,13 +18,13 @@ Shipping both is not viable:
 - **Two of everything.** Two query builders that must produce identical FTS5,
   two schema migrations, two OCR configs. Every fix landed twice or diverged.
 - **Speed.** The measured indexing throughput of the Rust core is the reason it
-  was written; see [../benchmarks.md](../benchmarks.md).
+  was written. See [../benchmarks.md](../benchmarks.md).
 
 ## Decision
 
 The public repository contains the Rust implementation only. The Python package
 (`src/lq/`, its test suite, `pyproject.toml`, `uv.lock`) is not carried over.
-The Rust tree is promoted to the repository root — there is no `rust/`
+The Rust tree is promoted to the repository root. There is no `rust/`
 subdirectory, because there is nothing for it to be a sibling of.
 
 The Python implementation remains in the author's private predecessor
@@ -39,13 +39,13 @@ repository. It is not a supported artifact and will not be published.
   counterpart ("mirrors `lq.cli`", "same as the Python `_build_fts5_query`")
   became references to something the reader cannot see. These were rewritten to
   explain the code on its own terms.
-- Facts that only existed as measurements in the private repo's reports — OCR
+- Facts that only existed as measurements in the private repo's reports (OCR
   config choices, throughput numbers, the recall/precision trade behind
-  `--min-conf` — were consolidated into [../benchmarks.md](../benchmarks.md) so
+  `--min-conf`) were consolidated into [../benchmarks.md](../benchmarks.md) so
   they survive the drop.
 - The contract documents (`api-contracts.md`) describe Rust signatures. The
   three-valued OCR result, WAL on every connect, and "all user input goes
-  through the query builder" carry over unchanged — they were always properties
+  through the query builder" carry over unchanged, because they were always properties
   of the design, not of the language.
 
 ## Reconsider when

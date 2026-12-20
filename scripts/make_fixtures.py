@@ -3,7 +3,7 @@
 
 The PNGs are committed; this script exists so they are reproducible and so a
 new fixture is a diff to source rather than a binary someone dropped in. It is
-the only Python left in the project and is not part of any build — run it by
+the only Python left in the project and is not part of any build. Run it by
 hand (`just fixtures`) when you add or change a fixture.
 
 The fixtures are synthetic on purpose. Real screenshots are the interesting
@@ -31,9 +31,9 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 OUT_DIR = pathlib.Path(__file__).resolve().parent.parent / "tests" / "fixtures"
 
-# Font files by role. Each entry is tried in order; the first that exists wins.
+# Font files by role. Each entry is tried in order and the first that exists wins.
 # Different boxes have different fonts, and the rendered glyphs differ slightly
-# between them, which is fine — the fixtures are committed, so only the person
+# between them, which is fine. The fixtures are committed, so only the person
 # regenerating them ever runs this, and the recall gate asserts substrings.
 FONT_CANDIDATES = {
     "sans": [
@@ -69,7 +69,7 @@ def font(role: str, size: int) -> ImageFont.FreeTypeFont:
     for path in FONT_CANDIDATES[role]:
         if os.path.exists(path):
             return ImageFont.truetype(path, size)
-    sys.exit(f"no font found for role {role!r}; tried {FONT_CANDIDATES[role]}")
+    sys.exit(f"no font found for role {role!r}, tried {FONT_CANDIDATES[role]}")
 
 
 def hello_world(path: pathlib.Path) -> None:
@@ -84,7 +84,7 @@ def croatian_text(path: pathlib.Path) -> None:
 
     Real words, not a `čćžšđ` glyph cluster. Tesseract scores against a language
     model, so a nonsense run of accented letters comes back below the default
-    confidence floor and gets dropped — the fixture would then fail for a reason
+    confidence floor and gets dropped, and the fixture would then fail for a reason
     that has nothing to do with diacritic handling. Each word below carries one
     of the five, and `đ` is the one that historically broke: it is the only one
     that is not a Latin letter plus a combining mark in most fonts.
@@ -167,14 +167,14 @@ def ui_panel(path: pathlib.Path) -> None:
 
 
 def low_contrast_scan(path: pathlib.Path) -> None:
-    """Grey on off-white with paper grain and a slight blur — a photographed or
+    """Grey on off-white with paper grain and a slight blur, like a photographed or
     badly-scanned page. Exercises the confidence floor: words here come back
     with genuinely lower confidence than the clean fixtures, so this is the
     fixture that notices if the `--min-conf` default starts eating real text."""
     rng = random.Random(20260817)
     # Greyscale: a scan has no colour information, and the per-pixel grain below
     # triples the PNG size in RGB for nothing. This is the largest fixture even
-    # so — keep an eye on it if you raise the noise amplitude.
+    # so. Keep an eye on it if you raise the noise amplitude.
     img = Image.new("L", (1000, 620), 236)
     d = ImageDraw.Draw(img)
     body = font("serif", 34)

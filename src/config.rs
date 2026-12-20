@@ -1,7 +1,7 @@
 //! TOML configuration loader.
 //!
 //! Resolution order (CLI flag > config file > hardcoded default) is enforced
-//! at the CLI layer; `load()` only handles file-vs-default. The file has two
+//! at the CLI layer. `load()` only handles file-vs-default. The file has two
 //! sections, `[index]` and `[search]`, holding the defaults for the flags of
 //! the same names.
 
@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 /// English only. Every extra pack in `lang=` costs model-load time and slows
-/// recognition, so the default is the one language we can assume is installed;
+/// recognition, so the default is the one language we can assume is installed.
 /// `lq lang add` and `--lang` are how you get the others.
 const DEFAULT_LANGUAGES: &str = "eng";
 const DEFAULT_WORKERS: u32 = 0;
@@ -99,7 +99,7 @@ pub fn expanduser(p: &str) -> PathBuf {
 }
 
 /// The file's shape, as written on disk. Every field is `Option` so "absent"
-/// stays distinguishable from "present and equal to the default" — the defaults
+/// stays distinguishable from "present and equal to the default", and the defaults
 /// are applied below, in one place, rather than being spread through the parse.
 ///
 /// Deriving this instead of walking a `toml::Table` by hand is what keeps
@@ -142,8 +142,8 @@ struct RawSearch {
 
 /// Deserialize a TOML float *or* integer into `f64`.
 ///
-/// `40` and `40.0` must both mean 40.0 — nobody writing a confidence floor by
-/// hand types the decimal point — but a plain `Option<f64>` field rejects the
+/// `40` and `40.0` must both mean 40.0. Nobody writing a confidence floor by
+/// hand types the decimal point, but a plain `Option<f64>` field rejects the
 /// bare integer, since TOML keeps the two number types distinct. Strings
 /// and booleans still fail, which is the point: this widens the accepted number
 /// syntax, it does not turn the field into "anything".
@@ -176,7 +176,7 @@ where
     deserializer.deserialize_any(NumberVisitor).map(Some)
 }
 
-/// Load config from TOML; a missing file returns defaults (no error).
+/// Load config from TOML. A missing file returns defaults (no error).
 pub fn load(path: Option<&Path>) -> Result<Config, ConfigError> {
     let path: PathBuf = match path {
         Some(p) => p.to_path_buf(),
@@ -233,8 +233,8 @@ pub fn load(path: Option<&Path>) -> Result<Config, ConfigError> {
         None => DEFAULT_MIN_WORD_CONF,
     };
 
-    // `u32` already excludes negatives; zero is the remaining bad case, and
-    // only for `default_limit` — `workers = 0` means "pick a pool size".
+    // `u32` already excludes negatives. Zero is the remaining bad case, and
+    // only for `default_limit`, because `workers = 0` means "pick a pool size".
     let default_limit = match raw.search.default_limit {
         Some(0) => {
             return Err(ConfigError::Invalid(format!(
@@ -353,7 +353,7 @@ mod tests {
     #[test]
     fn wrong_types_are_rejected_by_the_deserializer() {
         // These used to be hand-written type checks producing
-        // `ConfigError::Invalid`; they now surface as `Parse`. Both are errors
+        // `ConfigError::Invalid`. They now surface as `Parse`. Both are errors
         // and both name the file, but the classification changed, so pin it.
         for (tag, body) in [
             ("w_str", "[index]\nworkers = \"four\"\n"),
@@ -371,7 +371,7 @@ mod tests {
 
     #[test]
     fn zero_default_limit_errors_but_zero_workers_does_not() {
-        // `workers = 0` is meaningful — it means "choose the pool size for me".
+        // `workers = 0` is meaningful. It means "choose the pool size for me".
         // A limit of zero would return nothing from every search.
         assert!(load_snippet("lim_zero", "[search]\ndefault_limit = 0\n").is_err());
         let cfg = load_snippet("w_zero", "[index]\nworkers = 0\n").unwrap();
@@ -399,8 +399,8 @@ mod tests {
 
     #[test]
     fn thorough_trigger_words_is_a_non_negative_integer() {
-        // `0` is a legal setting, not a missing one — "second arm only where the
-        // primary found nothing" — so it must survive rather than fall back to
+        // `0` is a legal setting, not a missing one. It means "second arm only
+        // where the primary found nothing", so it must survive rather than fall back to
         // the default of 3. Negatives and floats are the deserializer's to reject.
         let cfg = load_snippet("ttw", "[index]\nthorough_trigger_words = 7\n").unwrap();
         assert_eq!(cfg.thorough_trigger_words, 7);

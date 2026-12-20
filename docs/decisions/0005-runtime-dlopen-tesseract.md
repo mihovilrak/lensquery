@@ -1,4 +1,4 @@
-# 0005 — Tesseract is loaded at runtime, not linked at build time
+# 0005. Tesseract is loaded at runtime, not linked at build time
 
 - **Status:** Accepted
 - **Date:** 2026-08-17
@@ -8,10 +8,10 @@
 LensQuery needs Tesseract's C API to turn images into text. There are two ways
 to get at it:
 
-1. **Link at build time** — a `build.rs` that finds `libtesseract`, emits
+1. **Link at build time**: a `build.rs` that finds `libtesseract`, emits
    `cargo:rustc-link-lib=tesseract`, and lets the linker resolve the symbols.
    This is what the `leptess`/`tesseract-sys` crates do.
-2. **Load at runtime** — `dlopen`/`LoadLibrary` the shared library on first use
+2. **Load at runtime**: `dlopen`/`LoadLibrary` the shared library on first use
    and resolve each symbol by name.
 
 Option 1 makes `cargo install lensquery` fail on any machine without Tesseract
@@ -35,7 +35,7 @@ is owed an explanation better than "not found."
 Load `libtesseract` at runtime via `libloading`, in [`src/tess.rs`](../../src/tess.rs).
 
 **Resolution order.** `LENSQUERY_TESSERACT_LIB`, if set, *replaces* the search
-rather than extending it — an explicit path that silently falls through to a
+rather than extending it. An explicit path that silently falls through to a
 different library is worse than an error. Otherwise the search is
 directory-major: every candidate filename is tried in one directory before
 moving to the next, because directory order encodes priority (next to our own
@@ -45,9 +45,9 @@ convention. Directories, in order:
 - the directory holding our own executable (the bundled-DLL case on Windows),
 - the install prefix inferred from `tesseract` on `$PATH` (`<prefix>/lib`, then
   the `bin` directory itself on Windows),
-- the platform's usual library directories — `/opt/homebrew/lib`,
-  `/usr/local/lib`, `/usr/lib` on macOS; `/usr/lib/<triple>`, `/usr/lib64`,
-  `/usr/local/lib`, `/usr/lib` on other Unixes; on Windows only
+- the platform's usual library directories: `/opt/homebrew/lib`,
+  `/usr/local/lib`, `/usr/lib` on macOS, and `/usr/lib/<triple>`, `/usr/lib64`,
+  `/usr/local/lib`, `/usr/lib` on other Unixes. On Windows only
   `%ProgramFiles%\Tesseract-OCR`, where the UB-Mannheim installer (and so
   `winget`, which `lq doctor --install` uses) puts it without touching `PATH`.
 
@@ -69,15 +69,15 @@ behaviour with a relative path, so relative candidates take the plain
 `Library::new` path instead.
 
 **Every attempt is recorded**, not just the one that won. `tess::attempts()`
-returns the full trail — each candidate path with one of `NotFound`,
-`OpenFailed(message)`, `MissingSymbols`, or `Loaded` — and `lq doctor` prints
+returns the full trail, each candidate path with one of `NotFound`,
+`OpenFailed(message)`, `MissingSymbols`, or `Loaded`, and `lq doctor` prints
 it. The distinction matters: a 32-bit library on a 64-bit process and a library
 whose own dependencies are missing both *look* like "Tesseract isn't installed"
 to a user, and both are fixed by something other than installing Tesseract.
 `MissingSymbols` exists for the case where the file loads but is not Tesseract.
 
-The whole thing sits behind a `OnceLock<(Option<TessLib>, Vec<Attempt>)>` — one
-lock, not two, so the trail is guaranteed to describe the load that actually
+The whole thing sits behind a `OnceLock<(Option<TessLib>, Vec<Attempt>)>`, one
+lock and not two, so the trail is guaranteed to describe the load that actually
 happened rather than a later re-derivation of it.
 
 ## Consequences
@@ -98,8 +98,8 @@ happened rather than a later re-derivation of it.
   search comes up empty.
 - The ordering rules are tested as a pure function (`candidates_with`) over an
   explicit-override option and a directory list, so they can be asserted without
-  mutating process environment — concurrent `setenv` is a data race under
-  parallel test threads — and without a filesystem that has Tesseract on it.
+  mutating process environment (concurrent `setenv` is a data race under
+  parallel test threads) and without a filesystem that has Tesseract on it.
 
 ## Reconsider when
 

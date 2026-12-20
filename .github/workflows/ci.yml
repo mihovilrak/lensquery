@@ -39,7 +39,7 @@ jobs:
           key: ${{ matrix.os }}
 
       # Tesseract is a runtime dependency loaded with dlopen, so the build does
-      # not need it — but the OCR tests skip themselves when it is absent, and a
+      # not need it. But the OCR tests skip themselves when it is absent, and a
       # silently skipped test suite is not a test suite.
       - name: Install Tesseract (Linux)
         if: runner.os == 'Linux'

@@ -1,4 +1,4 @@
-# LensQuery — conventions for agents and contributors
+# LensQuery: conventions for agents and contributors
 
 LensQuery is a Rust CLI that OCRs images and makes the text inside them
 searchable offline, backed by a single SQLite FTS5 database. One binary, no
@@ -6,13 +6,13 @@ server, no network.
 
 Read before changing code:
 
-1. [docs/api-contracts.md](docs/api-contracts.md) — the public surface of each
+1. [docs/api-contracts.md](docs/api-contracts.md): the public surface of each
    module. Changing anything in there is a breaking change and needs its own PR.
-2. [docs/decisions/](docs/decisions/) — why the design is the way it is. If you
+2. [docs/decisions/](docs/decisions/): why the design is the way it is. If you
    are about to argue with a design choice, the argument is probably already in
    there with the counter-evidence.
-3. [docs/benchmarks.md](docs/benchmarks.md) — the measurements behind the
-   defaults. Do not change a default because it seems better; change it because
+3. [docs/benchmarks.md](docs/benchmarks.md): the measurements behind the
+   defaults. Do not change a default because it seems better. Change it because
    this file, or a new run of the probes in `examples/`, says it is.
 
 ## Commands
@@ -22,7 +22,7 @@ Everything goes through the `justfile` (`just --list` for the full set):
 | Command | What it does |
 | --- | --- |
 | `just check` | `lint` + `test` + `privacy`. This is CI. Run it before you push. |
-| `just test` | `cargo test` — unit tests *and* the `lq serve` integration tests. |
+| `just test` | `cargo test`: unit tests *and* the `lq serve` integration tests. |
 | `just lint` | `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`. |
 | `just recall` | OCR the committed fixtures and assert the text comes back. Needs a real libtesseract. |
 | `just doctor` | What a user sees when their install is broken. |
@@ -50,16 +50,16 @@ Ordered by how badly breaking them hurts.
   that have it.
 - **All user input goes through `db::build_fts5_query` before it reaches
   `MATCH`.** No exceptions, no "this one is already safe." FTS5 query syntax has
-  operators in it; a bare user string is both an injection surface and a source
+  operators in it. A bare user string is both an injection surface and a source
   of confusing syntax errors.
 - **The OCR result has three states and they never collapse.** `Ocr::Text(s)` is
   text we read, `Ocr::Empty` is an image we read successfully that contains no
   text, `Ocr::Failed` is an image we could not process. "Empty" is a fact about
-  the image and stays in the index; "failed" is a fact about the run and gets
+  the image and stays in the index. "failed" is a fact about the run and gets
   retried. Mapping either to the other loses that distinction permanently.
 - **OCR backends implement `ocr::Engine`.** The indexer receives the selected
   trait object and never switches on backend names. An engine without per-word
-  confidence reports `ConfidenceSupport::Unavailable`; it must not silently
+  confidence reports `ConfidenceSupport::Unavailable`. It must not silently
   ignore `--min-conf`.
 - **WAL is set on every `db::connect()`**, not once at creation. A database
   opened by an older build, copied from elsewhere, or restored from a backup
@@ -67,7 +67,7 @@ Ordered by how badly breaking them hurts.
 - **`models.rs` fields are a contract.** Adding a field is fine. Renaming or
   removing one breaks anything reading the index, including older binaries.
 - **The FTS5 content column is index 1, not 0.** Column 0 is the `UNINDEXED`
-  `file_id`. Off-by-one here does not error — it silently searches or snippets
+  `file_id`. Off-by-one here does not error. It silently searches or snippets
   the wrong column.
 - **`snippet()` takes the FTS5 table by name**, not whatever alias the
   surrounding query gave it. Passing the alias is a runtime SQLite error, and
@@ -76,7 +76,7 @@ Ordered by how badly breaking them hurts.
   costs more than the OCR does. Do not move engine construction into the
   per-image path, and do not share one engine across threads.
 - **`init_process_env()` runs from `main`, before any thread is spawned.** It
-  sets `OMP_THREAD_LIMIT`; `setenv` concurrent with any other thread is a data
+  sets `OMP_THREAD_LIMIT`. `setenv` concurrent with any other thread is a data
   race, not a lint.
 - **The release profile is `panic = "unwind"`.** [`indexer`] wraps each image in
   `catch_unwind` so one bad file cannot kill an hour-long index run.
@@ -84,16 +84,16 @@ Ordered by how badly breaking them hurts.
 
 ## Style
 
-`cargo fmt` and `clippy -D warnings` are the style guide; there is no second
+`cargo fmt` and `clippy -D warnings` are the style guide. There is no second
 document. Beyond that:
 
 - Prefer an `#[expect(lint, reason = "...")]` with a real reason over `#[allow]`,
   and prefer fixing it over either. Note that `-D warnings` implies
   `-D unfulfilled-lint-expectations`, so an `#[expect]` that turns out to be
-  unnecessary is itself an error — which is the point.
+  unnecessary is itself an error, which is the point.
 - Comments explain *why*, and specifically why the non-obvious choice was made.
   Do not narrate what the next line does. Do not delete a comment because it is
-  long; delete it because what it says is now obvious from the code.
+  long. Delete it because what it says is now obvious from the code.
 - A measured number in a comment needs a pointer to where it was measured
   ([docs/benchmarks.md](docs/benchmarks.md) or an ADR). A bare number with no
   provenance is worse than no number.
@@ -102,8 +102,8 @@ document. Beyond that:
 
 ## Decisions
 
-Anything that will be argued about again — a default, a dependency, a schema
-choice, a platform workaround — goes in `docs/decisions/NNNN-slug.md` with
+Anything that will be argued about again (a default, a dependency, a schema
+choice, a platform workaround) goes in `docs/decisions/NNNN-slug.md` with
 Context / Decision / Consequences / Reconsider-when. Numbers are sequential and
-never reused. An ADR that turns out to be wrong gets superseded, not deleted;
-the wrong turn is the useful part.
+never reused. An ADR that turns out to be wrong gets superseded, not deleted.
+The wrong turn is the useful part.

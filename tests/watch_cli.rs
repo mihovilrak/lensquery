@@ -71,8 +71,8 @@ fn a_debounce_inside_the_range_gets_past_the_range_check() {
     let dir = TempDir::new("ok-debounce");
     let root = dir.0.to_str().unwrap();
     // 0.1 and 300 are the documented bounds and must both be accepted. What
-    // comes next is the Tesseract pre-flight, which may or may not pass here;
-    // all this asserts is that the range check is not what stopped it.
+    // comes next is the Tesseract pre-flight, which may or may not pass here.
+    // All this asserts is that the range check is not what stopped it.
     for good in ["0.1", "300"] {
         let (_, err) = watch(&[root, "--debounce", good, "--engine", "nonsense"]);
         assert!(err.contains("--engine must be"), "{err}");

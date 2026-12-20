@@ -5,8 +5,8 @@
 //! whatever Tesseract the user's package manager installed, and lets `lq
 //! search` work on a machine with no Tesseract at all.
 //!
-//! Each worker thread owns its own `TessBaseAPI` — Tesseract is not safe to
-//! share one instance across threads — created once and reused for every image
+//! Each worker thread owns its own `TessBaseAPI`. Tesseract is not safe to
+//! share one instance across threads, so each one is created once and reused for every image
 //! that thread handles. Creating an engine loads the language models, which
 //! costs more than recognizing an image, so per-image creation would dominate a
 //! run.
@@ -25,9 +25,9 @@ use std::sync::OnceLock;
 
 use libloading::Library;
 
-/// The shipping page segmentation mode: sparse text — run layout analysis and
-/// read what it finds. Worth +0.049 findability over [`PSM_UNIFORM_BLOCK`], the
-/// largest single accuracy win in the project; see
+/// The shipping page segmentation mode: sparse text, which runs layout analysis
+/// and reads what it finds. Worth +0.049 findability over [`PSM_UNIFORM_BLOCK`], the
+/// largest single accuracy win in the project, see
 /// [benchmarks](../docs/benchmarks.md) §3.
 pub const PSM_SPARSE: c_int = 11;
 /// "One uniform block of text". **Never the default.** It does not hint that
@@ -41,7 +41,7 @@ pub const PSM_UNIFORM_BLOCK: c_int = 6;
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TesseractEngine;
 
-/// Process-wide backend descriptor; recognition state remains thread-local.
+/// Process-wide backend descriptor. Recognition state remains thread-local.
 pub static TESSERACT_ENGINE: TesseractEngine = TesseractEngine;
 
 impl crate::ocr::Engine for TesseractEngine {
@@ -95,7 +95,7 @@ const RIL_WORD: c_int = 3;
 
 /// Resolved function pointers into the loaded Tesseract library.
 ///
-/// Raw `extern "C" fn` values are `Copy` + `Send` + `Sync`; the owning
+/// Raw `extern "C" fn` values are `Copy` + `Send` + `Sync`. The owning
 /// `Library` is kept alive alongside them in a process-global `OnceLock` so the
 /// pointers stay valid for the life of the process. `TessBaseAPI*` handles are
 /// never shared across threads, so no locking is needed here.
@@ -112,7 +112,7 @@ struct TessLib {
     end: unsafe extern "C" fn(*mut c_void),
     set_variable: unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char) -> c_int,
     // Result-iterator symbols, needed only for the confidence-filtered path.
-    // Note `TessBaseAPIGetTSVText` — the obvious alternative — is NOT exported
+    // `TessBaseAPIGetTSVText`, the obvious alternative, is NOT exported
     // by the bundled libtesseract-5.dll, so per-word confidence has to come
     // from the iterator.
     recognize_pass: unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_int,
@@ -136,7 +136,7 @@ struct TessLib {
 }
 
 // The raw handle pointers we hand around are only ever touched from the thread
-// that created them (thread-local `Engine`); the shared `TessLib` holds only
+// that created them (thread-local `Engine`). The shared `TessLib` holds only
 // `Copy` fn pointers plus the `Library`, both `Send`/`Sync`.
 unsafe impl Send for TessLib {}
 unsafe impl Sync for TessLib {}
@@ -194,7 +194,7 @@ fn debug_requested(value: Option<&std::ffi::OsStr>) -> bool {
 /// The trail is recorded during the single real load attempt and kept for the
 /// life of the process so `lq doctor` can show the user every path that was
 /// tried and why each was rejected. "libtesseract not found" is the single most
-/// likely first-run failure; a bare "not found" makes the user guess, and the
+/// likely first-run failure. A bare "not found" makes the user guess, and the
 /// guesses are wrong often enough (wrong architecture and missing-dependency
 /// failures both *look* like absence) to be worth this bookkeeping.
 pub struct Attempt {
@@ -208,7 +208,7 @@ pub enum Outcome {
     NotFound,
     /// The file is there but the loader refused it. Usually an architecture
     /// mismatch (x86_64 library, arm64 process) or one of the library's *own*
-    /// dependencies missing — the message is the platform loader's.
+    /// dependencies missing, and the message is the platform loader's.
     OpenFailed(String),
     /// It loaded, but does not export the Tesseract C API. Some other library
     /// with a colliding name, or a Tesseract too old to have the C bindings.
@@ -220,8 +220,8 @@ pub enum Outcome {
 /// Library filenames to try, in order, on this platform.
 ///
 /// Distributions do not agree on what to call this file. Windows builds ship
-/// `libtesseract-5.dll` (UB Mannheim) or a vcpkg-style `tesseract5N.dll`;
-/// Homebrew installs `libtesseract.5.dylib`; Linux packages install
+/// `libtesseract-5.dll` (UB Mannheim) or a vcpkg-style `tesseract5N.dll`.
+/// Homebrew installs `libtesseract.5.dylib`. Linux packages install
 /// `libtesseract.so.5` with an unversioned `.so` symlink only when the `-dev`
 /// package is present. Trying one name is why macOS never worked.
 fn library_filenames() -> &'static [&'static str] {
@@ -257,7 +257,7 @@ fn search_dirs() -> Vec<PathBuf> {
         }
     }
     if let Some(dir) = tesseract_dir_on_path() {
-        // Windows keeps the DLL beside tesseract.exe; Unix puts the binary in
+        // Windows keeps the DLL beside tesseract.exe. Unix puts the binary in
         // `<prefix>/bin` and the library in `<prefix>/lib`.
         if cfg!(windows) {
             push(dir);
@@ -270,7 +270,7 @@ fn search_dirs() -> Vec<PathBuf> {
     }
 
     if cfg!(windows) {
-        // Where the UB-Mannheim installer (and so `winget`) puts it; that
+        // Where the UB-Mannheim installer (and so `winget`) puts it. That
         // installer does not add itself to PATH.
         if let Some(pf) = std::env::var_os("ProgramFiles") {
             push(PathBuf::from(pf).join("Tesseract-OCR"));
@@ -386,7 +386,7 @@ fn install_command_for(
     let steps: &[&[&str]] = match os {
         "macos" if on_path("brew") => &[&["brew", "install", "tesseract"]],
         // winget is an app-execution alias that `Path::exists` cannot always
-        // see, so it is offered unconditionally; a failed spawn is reported.
+        // see, so it is offered unconditionally. A failed spawn is reported.
         "windows" => &[&[
             "winget",
             "install",
@@ -400,7 +400,7 @@ fn install_command_for(
         // apt is the one manager here that does not refresh its own package
         // lists: on a fresh container or cloud image they are empty and
         // `install` fails with "Unable to locate package". dnf, zypper and apk
-        // fetch metadata themselves; pacman's equivalent (`-Sy`) is a partial
+        // fetch metadata themselves. Pacman's equivalent (`-Sy`) is a partial
         // upgrade and is not ours to trigger.
         _ if on_path("apt-get") => &[
             &["apt-get", "update"],
@@ -446,7 +446,7 @@ pub fn shell_line(steps: &[Vec<String>]) -> String {
 #[cfg(unix)]
 fn is_root() -> bool {
     use std::os::unix::fs::MetadataExt;
-    // Owner of our own /proc entry is our effective uid; no libc call needed.
+    // Owner of our own /proc entry is our effective uid. No libc call needed.
     std::fs::metadata("/proc/self").is_ok_and(|m| m.uid() == 0)
 }
 
@@ -458,14 +458,14 @@ fn is_root() -> bool {
 /// Open a DLL by absolute path.
 ///
 /// On Windows, `LOAD_WITH_ALTERED_SEARCH_PATH` makes the loader resolve the
-/// DLL's own dependencies (leptonica, libpng, …) from the DLL's directory
+/// DLL's own dependencies (leptonica, libpng and so on) from the DLL's directory
 /// rather than only the exe's directory. Without it, loading libtesseract by
 /// full path fails whenever the running exe lives elsewhere (a build dir, a
-/// different bundle layout) — which is exactly how a single relocatable
+/// different bundle layout), and that is exactly how a single relocatable
 /// `lq.exe` must behave.
 ///
-/// The flag is only valid with an absolute path — `LoadLibraryEx` documents the
-/// behaviour with a relative one as undefined — so the bare-filename candidates
+/// The flag is only valid with an absolute path, and `LoadLibraryEx` documents the
+/// behaviour with a relative one as undefined, so the bare-filename candidates
 /// go through the plain load and get the normal DLL search order instead.
 fn open_library(path: &Path) -> Result<Library, libloading::Error> {
     #[cfg(windows)]
@@ -476,14 +476,14 @@ fn open_library(path: &Path) -> Result<Library, libloading::Error> {
             // SAFETY: as below.
             return unsafe { Library::new(path) };
         }
-        // SAFETY: same trust assumption as `Library::new`; only the search-path
+        // SAFETY: same trust assumption as `Library::new`. Only the search-path
         // flag differs.
         let lib = unsafe { WinLibrary::load_with_flags(path, LOAD_WITH_ALTERED_SEARCH_PATH)? };
         Ok(Library::from(lib))
     }
     #[cfg(not(windows))]
     {
-        // SAFETY: as above; ELF/Mach-O resolve siblings via rpath/`LD_LIBRARY_PATH`.
+        // SAFETY: as above. ELF/Mach-O resolve siblings via rpath/`LD_LIBRARY_PATH`.
         unsafe { Library::new(path) }
     }
 }
@@ -496,7 +496,7 @@ fn open_library(path: &Path) -> Result<Library, libloading::Error> {
 /// # Why this is not done lazily inside `load()`
 ///
 /// `load()` runs inside a `OnceLock` initialiser, which is reached from
-/// whichever worker thread happens to OCR first — while the other workers are
+/// whichever worker thread happens to OCR first, while the other workers are
 /// already running. `setenv` mutates a process-global table that any thread may
 /// concurrently read (`getenv` in libc, in the loaded DLL, in a third-party
 /// crate), and that is a data race, not merely a race on the value: on glibc a
@@ -525,7 +525,7 @@ fn load() -> (Option<TessLib>, Vec<Attempt>) {
             });
             continue;
         }
-        // SAFETY: loading a shared library runs its initializers; libtesseract
+        // SAFETY: loading a shared library runs its initializers. Libtesseract
         // is trusted. A bad or incompatible file returns Err.
         let library = match open_library(&path) {
             Ok(l) => l,
@@ -681,7 +681,7 @@ impl Drop for Engine {
 
 thread_local! {
     static ENGINE: RefCell<Option<Engine>> = const { RefCell::new(None) };
-    // Langs whose init failed on this thread; never re-init a known-bad lang.
+    // Langs whose init failed on this thread. Never re-init a known-bad lang.
     static FAILED_LANGS: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
 }
 
@@ -723,8 +723,8 @@ fn init_engine(l: &TessLib, lang: &str) -> Option<Engine> {
 ///
 /// Tesseract's C++ static destructors run during library teardown and race the
 /// automatic drop of the main thread's thread-local engine, which prints
-/// spurious ObjectCache "LEAK" warnings to stderr — alarming output for a run
-/// that succeeded. Call this on each worker thread before the pool joins, and
+/// spurious ObjectCache "LEAK" warnings to stderr. That is alarming output for a
+/// run that succeeded. Call this on each worker thread before the pool joins, and
 /// on the main thread before exit, so every engine is destroyed while the
 /// library is still fully live.
 pub fn shutdown() {
@@ -735,17 +735,17 @@ pub fn shutdown() {
 
 /// OCR raw 8-bit grayscale pixels (one byte per pixel, row-major).
 ///
-/// `min_conf` is a word-confidence floor (0–100); words scoring below it are
+/// `min_conf` is a word-confidence floor (0 to 100). Words scoring below it are
 /// dropped. `0` keeps everything and takes the cheaper whole-page text path.
 ///
 /// `psm` is the page segmentation mode. Changing it re-modes the calling
-/// thread's cached engine in place (no re-init, so no model reload); it stays on
+/// thread's cached engine in place (no re-init, so no model reload), and it stays on
 /// that mode until a call asks for another.
 ///
 /// Returns the raw UTF-8 text (caller normalizes whitespace), or `None` on any
-/// engine-level failure — the caller must treat that as "fall back / engine
+/// engine-level failure. The caller must treat that as "fall back / engine
 /// failure", never as "image had no text". A page where *every* word fell below
-/// `min_conf` yields `Some("")`, not `None` — that page was read successfully
+/// `min_conf` yields `Some("")`, not `None`, because that page was read successfully
 /// and found to contain nothing worth indexing.
 pub fn recognize(
     data: &[u8],
@@ -766,8 +766,8 @@ pub fn recognize(
     ENGINE.with(|cell| {
         {
             let mut slot = cell.borrow_mut();
-            // Reuse the thread's engine if it's already on the right lang;
-            // otherwise tear it down and build one for this lang.
+            // Reuse the thread's engine if it's already on the right lang.
+            // Otherwise tear it down and build one for this lang.
             let needs_new = match slot.as_ref() {
                 Some(e) => e.lang != lang,
                 None => true,
@@ -790,15 +790,15 @@ pub fn recognize(
         let engine = slot.as_mut()?;
         let api = engine.api;
         // Re-mode in place only when the requested mode differs.
-        // `SetPageSegMode` is not an init, so switching costs no model reload —
-        // which is what makes `--thorough`'s second arm cheap enough to be a
+        // `SetPageSegMode` is not an init, so switching costs no model reload.
+        // That is what makes `--thorough`'s second arm cheap enough to be a
         // per-image decision rather than a second pass over the corpus.
         if engine.psm != psm {
             // SAFETY: `api` is a live engine created by `init_engine`.
             unsafe { (l.set_psm)(api, psm) };
             engine.psm = psm;
         }
-        // SAFETY: `api` is a live engine; `data` is `width*height` bytes at
+        // SAFETY: `api` is a live engine. `data` is `width*height` bytes at
         // one byte per pixel with `bytes_per_line == width`. `Clear` always
         // runs afterwards to release the image before the next call.
         unsafe {
@@ -873,7 +873,7 @@ mod tests {
     #[test]
     fn candidates_exhaust_each_directory_before_moving_to_the_next() {
         // Directory order encodes priority (bundled beside the exe beats a
-        // system copy); filename order is only about naming conventions. So a
+        // system copy). Filename order is only about naming conventions, so a
         // second-choice filename in the first directory must still win over a
         // first-choice filename in the second.
         let dirs = vec![PathBuf::from("/first"), PathBuf::from("/second")];
@@ -966,7 +966,7 @@ mod tests {
     #[test]
     fn every_attempt_is_reported_with_a_reason() {
         // Whatever this machine has, `doctor` must be able to explain the
-        // outcome of the search; an empty trail would print nothing at all.
+        // outcome of the search. An empty trail would print nothing at all.
         let trail = attempts();
         assert!(!trail.is_empty());
         let loaded = trail

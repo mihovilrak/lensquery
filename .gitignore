@@ -7,7 +7,7 @@
 *.db-wal
 *.db-shm
 
-# Tesseract language models — downloaded by `lq lang add`, never committed
+# Tesseract language models, downloaded by `lq lang add`, never committed
 tessdata/
 *.traineddata
 

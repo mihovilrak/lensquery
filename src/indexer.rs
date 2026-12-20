@@ -4,7 +4,7 @@
 //! state that it reuses across images, because creating an OCR engine costs
 //! more than OCRing an image with it. Workers push
 //! batch results over a channel to a **single writer thread** that owns the
-//! `rusqlite::Connection` — WAL allows exactly one writer — and commits one
+//! `rusqlite::Connection`. WAL allows exactly one writer, and it commits one
 //! transaction per batch.
 //!
 //! Two structural choices worth knowing before editing:
@@ -13,7 +13,7 @@
 //!     `thread::scope` with an `AtomicUsize` work cursor, `std::sync::mpsc`,
 //!     `available_parallelism`. Nothing here is hard enough to be worth the
 //!     dependencies, and this is the module most likely to pull in a tree.
-//!   * **The indexer is UI-free.** It emits [`Progress`] events; the CLI renders
+//!   * **The indexer is UI-free.** It emits [`Progress`] events. The CLI renders
 //!     the bar. No terminal crate leaks in here, so the indexer stays usable
 //!     from a test, a library caller, or a future non-terminal front end.
 
@@ -40,14 +40,14 @@ const BATCH_SIZE: usize = 16;
 
 /// Progress events emitted during a run so a caller (the CLI) can render a bar
 /// without owning the pool. `Start` fires once with the number of images that
-/// will be processed; `Advance` fires after each batch commits with that
+/// will be processed. `Advance` fires after each batch commits with that
 /// batch's size. Nothing is emitted for skipped/pruned files.
 pub enum Progress {
     Start(u64),
     Advance(u64),
 }
 
-/// A progress sink shared with the writer thread; `Sync` so a single reference
+/// A progress sink shared with the writer thread. `Sync` so a single reference
 /// can cross the scope boundary into `writer_loop`.
 type ProgressFn<'a> = &'a (dyn Fn(Progress) + Sync);
 
@@ -66,16 +66,16 @@ pub struct IndexOptions<'a> {
     pub full_reindex: bool,
     /// Backend language string, handed straight to the OCR engine.
     pub lang: &'a str,
-    /// Worker threads; `0` → `available_parallelism()`.
+    /// Worker threads. `0` means `available_parallelism()`.
     pub workers: usize,
-    /// Word-confidence floor (0–100).
+    /// Word-confidence floor (0 to 100).
     pub min_conf: f32,
     /// Opt-in two-arm OCR (see `ocr::extract_text`).
     pub thorough: bool,
     /// Word count at or below which `thorough` fires its second arm. Inert
     /// unless `thorough` is set.
     pub thorough_trigger_words: usize,
-    /// Accepted for CLI-surface parity; there is no logging layer yet.
+    /// Accepted for CLI-surface parity. There is no logging layer yet.
     pub verbose: bool,
     /// OCR backend selected by the CLI or library caller.
     pub engine: &'a dyn Engine,
@@ -107,7 +107,7 @@ impl Default for IndexOptions<'_> {
 /// Walk `root`, OCR new/changed images, persist to `db_path`.
 ///
 /// Errors on a single image are counted in `IndexStats.failed`, never
-/// propagated; DB-level errors do propagate. See `IndexOptions` for the knobs.
+/// propagated. DB-level errors do propagate. See `IndexOptions` for the knobs.
 pub fn index_directory(
     root: &Path,
     db_path: &Path,
@@ -129,10 +129,10 @@ pub fn index_directory(
 
 /// What [`index_directory`] would do, reported without doing any of it.
 ///
-/// The counts are exact — the same skip predicate the real run uses decides
-/// them. `sample` is a handful of the images that would be OCR'd, spread across
+/// The counts are exact, because the same skip predicate the real run uses
+/// decides them. `sample` is a handful of the images that would be OCR'd, spread across
 /// the corpus, for a caller that wants to time this machine rather than trust a
-/// published rate; see [`sample_seconds_per_image`].
+/// published rate. See [`sample_seconds_per_image`].
 ///
 /// No image is OCR'd and no row is inserted, updated, or deleted. An absent
 /// database is read as "nothing is indexed yet" rather than created, so a dry
@@ -148,7 +148,7 @@ pub struct DryRun {
     pub changed: u64,
     /// Images that would be skipped because their stored mtime still matches.
     pub skipped: u64,
-    /// Rows under the root whose file is gone; they would be deleted.
+    /// Rows under the root whose file is gone. They would be deleted.
     pub stale: u64,
     /// Up to [`SAMPLE_IMAGES`] of the images that would be OCR'd.
     pub sample: Vec<PathBuf>,
@@ -160,9 +160,9 @@ pub struct DryRun {
 /// A ceiling, not a target: [`sample_seconds_per_image`] stops early once
 /// [`SAMPLE_BUDGET_SECONDS`] is spent, so the ceiling only binds on a machine
 /// fast enough to reach it. 32 measured images is where more of them stop
-/// moving the answer. Per-image cost is spread wide and skewed right — a
+/// moving the answer. Per-image cost is spread wide and skewed right: a
 /// corpus of phone screenshots and photographed documents has images costing
-/// several times what their neighbours do — but the error of the mean falls
+/// several times what their neighbours do, but the error of the mean falls
 /// off as 1/sqrt(n), so 32 lands well inside the +/-30% band the CLI prints.
 /// Four proved too few: on a 19,839-image corpus they read 0.61 s/image
 /// against a true 0.84.
@@ -170,8 +170,8 @@ pub const SAMPLE_IMAGES: usize = 33;
 
 /// Wall-clock seconds [`sample_seconds_per_image`] may spend measuring, past
 /// the warm-up image. A dry run exists to answer "how long will this take?"
-/// before committing to a long run, so it may not itself be a long run; 12 s
-/// buys ~14 images at the reference rate and the whole sample above it.
+/// before committing to a long run, so it may not itself be a long run. 12 s
+/// buys about 14 images at the reference rate and the whole sample above it.
 pub const SAMPLE_BUDGET_SECONDS: f64 = 12.0;
 
 /// Flat part of the printed range: [`parallel_speedup`] is a one-point fit and
@@ -197,7 +197,7 @@ const UNMEASURED_BAND: f64 = 0.6;
 /// Two error sources, added rather than combined in quadrature: a range that is
 /// wider than it needed to be costs a user nothing, and one that excludes the
 /// truth costs them the trust the whole dry run is for. The curve contributes a
-/// flat share; the sample contributes the error of its own mean, which shrinks
+/// flat share. The sample contributes the error of its own mean, which shrinks
 /// as the timing budget buys more images.
 pub fn estimate_band(measured_images: Option<u32>) -> f64 {
     match measured_images {
@@ -277,9 +277,9 @@ pub fn dry_run(root: &Path, db_path: &Path) -> Result<DryRun, DbError> {
 ///
 /// Measured rather than quoted because per-image cost moves with CPU clock,
 /// image size, language count, and model tier, and those vary more between
-/// machines than core count does. The first image is a warm-up — it pays the
+/// machines than core count does. The first image is a warm-up that pays the
 /// engine's model load, which a real run pays once per worker and not once per
-/// image — so it is timed but not counted, and the budget clock starts after
+/// image, so it is timed but not counted, and the budget clock starts after
 /// it. Measuring then stops at [`SAMPLE_BUDGET_SECONDS`] or at the end of the
 /// sample, whichever comes first.
 ///
@@ -321,7 +321,7 @@ pub fn sample_seconds_per_image(sample: &[PathBuf], opts: &IndexOptions<'_>) -> 
 /// Wall-clock speedup from `workers`, fitted to the one measured point.
 ///
 /// 839 ms of single-image work came out as 252 ms/image of wall clock on 8
-/// workers — 3.33x, not 8x, because those 8 workers sat on 4 physical cores.
+/// workers. That is 3.33x, not 8x, because those 8 workers sat on 4 physical cores.
 /// `w^0.58` passes through that point and through the trivial one (one worker,
 /// no speedup). It is a one-point fit and it under-promises on a machine whose
 /// cores are all physical, which is part of why the CLI prints a range rather
@@ -333,12 +333,12 @@ fn parallel_speedup(workers: usize) -> f64 {
 /// OCR an explicit list of files into `db_path`, skipping unchanged ones.
 ///
 /// The incremental entry point behind `lq watch`: filesystem events name the
-/// files, so there is nothing to walk and nothing to prune — a path absent from
+/// files, so there is nothing to walk and nothing to prune: a path absent from
 /// the list was not touched, not deleted. Everything past "which files" is
 /// [`index_known_files`], the same code `index_directory` runs, so watch mode
 /// cannot drift into a second indexing path with its own idea of "unchanged".
 ///
-/// Non-images and paths that no longer exist are dropped silently; a file
+/// Non-images and paths that no longer exist are dropped silently. A file
 /// deleted between the event and this call is normal.
 pub fn index_paths(
     paths: &[PathBuf],
@@ -348,7 +348,7 @@ pub fn index_paths(
     let start = Instant::now();
     let mut conn = db::connect(db_path)?;
     let existing_mtimes = load_existing_mtimes(&conn)?;
-    // `resolve` matches the spelling `index_directory` stores; without it the
+    // `resolve` matches the spelling `index_directory` stores. Without it the
     // same image indexed both ways would occupy two rows.
     let with_mtimes: Vec<(PathBuf, f64)> = paths
         .iter()
@@ -442,8 +442,8 @@ fn index_known_files(
 
 /// Resolve `IndexOptions::workers`: `0` means one thread per logical core.
 ///
-/// Public so a caller that has to *say* how many threads a run will use — the
-/// dry run does — reports the same number the run will actually start.
+/// Public so a caller that has to *say* how many threads a run will use (the
+/// dry run does) reports the same number the run will actually start.
 pub fn worker_count(requested: usize) -> usize {
     if requested > 0 {
         return requested;
@@ -454,7 +454,7 @@ pub fn worker_count(requested: usize) -> usize {
 }
 
 /// One image's outcome as it travels from a worker to the writer. `reason` is
-/// set only for failures, and only so `--failed-log` can say *why* — the
+/// set only for failures, and only so `--failed-log` can say *why*, and the
 /// counting logic keys off `ocr` alone.
 struct ImageResult {
     path: PathBuf,
@@ -492,7 +492,7 @@ fn run_pool(
 
         // Worker threads pull batches off the shared cursor, OCR each image on
         // their thread-local Tesseract engine, and forward results. Each tears
-        // its engine down before exit — a thread-local holding a raw handle is
+        // its engine down before exit. A thread-local holding a raw handle is
         // not dropped for us.
         for _ in 0..n_workers.max(1) {
             let tx = tx.clone();
@@ -536,11 +536,11 @@ fn run_pool(
 /// boundary from a backend itself would be undefined behaviour this cannot help
 /// with. What it does catch is everything on our side of the boundary -
 /// an allocation failure or an arithmetic edge in a decoder, on one file out of
-/// tens of thousands — which without this kills the worker thread and, at 20k
+/// tens of thousands. Without this, that kills the worker thread and, at 20k
 /// images, several hours of committed-but-unfinished work. A caught panic is
 /// just another failed image.
 ///
-/// Requires unwinding panics; the release profile therefore sets
+/// Requires unwinding panics. The release profile therefore sets
 /// `panic = "unwind"` (see `Cargo.toml`).
 fn ocr_one(
     engine: &dyn Engine,
@@ -576,8 +576,8 @@ fn ocr_one(
 
 /// Consume batch results, upserting each into one transaction per batch.
 ///
-/// `Ocr::Failed` → counted in `failed`, no DB row (matches "`None` never writes
-/// a row"). `Ocr::Empty` → stored as `""`. New vs existing paths split
+/// `Ocr::Failed` is counted in `failed`, no DB row (matches "`None` never writes
+/// a row"). `Ocr::Empty` is stored as `""`. New vs existing paths split
 /// `indexed`/`updated`. A DB error aborts and propagates.
 fn writer_loop(
     conn: &mut Connection,
@@ -639,8 +639,8 @@ type FailedLog = std::io::BufWriter<std::fs::File>;
 
 /// Create (or truncate) the failed-image log.
 ///
-/// Truncating rather than appending keeps the file a report of *this* run;
-/// resuming an interrupted index would otherwise interleave two runs' failures
+/// Truncating rather than appending keeps the file a report of *this* run.
+/// Resuming an interrupted index would otherwise interleave two runs' failures
 /// with no marker between them.
 fn open_failed_log(path: &Path) -> std::io::Result<FailedLog> {
     Ok(std::io::BufWriter::new(std::fs::File::create(path)?))
@@ -660,9 +660,9 @@ fn load_existing_mtimes(conn: &Connection) -> Result<HashMap<String, f64>, DbErr
     Ok(map)
 }
 
-/// Delete rows **under `root`** whose files no longer exist on disk; return the
+/// Delete rows **under `root`** whose files no longer exist on disk. Return the
 /// count. Rows outside `root` are never touched, so indexes spanning multiple
-/// directories survive re-indexing one of them — that is what the
+/// directories survive re-indexing one of them. That is what the
 /// `Path::starts_with` guard below is for.
 fn prune_stale(
     conn: &Connection,
@@ -686,18 +686,18 @@ fn prune_stale(
 /// modification time as fractional Unix seconds.
 ///
 /// Directories are recursed via their `file_type` (symlinks are not followed
-/// into, avoiding cycles); anything else with a supported extension is kept.
+/// into, avoiding cycles). Anything else with a supported extension is kept.
 /// A walk over a real photo corpus hits permission errors and half-deleted
 /// entries, so unreadable directories are skipped and an entry whose metadata
 /// cannot be read is dropped, rather than failing the whole run.
 ///
 /// **The mtime must come from `DirEntry::metadata()`, not a separate
-/// `fs::metadata()` call.** The directory entry already carries it; asking the
-/// filesystem again costs 23.6× as much per file and is what decides whether
+/// `fs::metadata()` call.** The directory entry already carries it. Asking the
+/// filesystem again costs 23.6 times as much per file and is what decides whether
 /// re-indexing an unchanged corpus feels instant. See
 /// [benchmarks](../docs/benchmarks.md) §1. (On Windows this reports a symlink's
 /// own mtime rather than its target's, so edits to the target do not re-trigger
-/// OCR; `--full-reindex` covers that.)
+/// OCR. `--full-reindex` covers that.)
 ///
 /// Public so `examples/stage_profile.rs` can profile *the same file set the
 /// indexer would index*. A profiler that picked files by its own rule would
@@ -729,7 +729,7 @@ pub fn discover(root: &Path) -> Vec<(PathBuf, f64)> {
 }
 
 /// A `SystemTime` as fractional Unix seconds. Pre-epoch timestamps clamp to
-/// `0.0` rather than failing — a nonsensical mtime is still a usable cache key.
+/// `0.0` rather than failing. A nonsensical mtime is still a usable cache key.
 fn unix_seconds(t: SystemTime) -> f64 {
     t.duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs_f64())
@@ -739,7 +739,7 @@ fn unix_seconds(t: SystemTime) -> f64 {
 /// True when `path`'s extension (case-insensitive) is a supported image type.
 ///
 /// Public so `lq watch` filters filesystem events against the same list the
-/// walk uses — two lists would mean a format the indexer reads but the watcher
+/// walk uses. Two lists would mean a format the indexer reads but the watcher
 /// ignores.
 pub fn is_supported(path: &Path) -> bool {
     match path.extension().and_then(|e| e.to_str()) {
@@ -924,7 +924,7 @@ mod tests {
 
     // The regression this is all for: indexing the same directory twice under
     // two spellings must leave one row per image, not two. `indexed == 0` on
-    // the second run is the deterministic half — a fresh spelling would be a
+    // the second run is the deterministic half, because a fresh spelling would be a
     // path the DB has never seen, and every such path counts as newly indexed
     // whether or not libtesseract is present to produce text for it.
     #[cfg(any(windows, target_os = "macos"))]
@@ -985,7 +985,7 @@ mod tests {
     fn discover_carries_a_usable_mtime() {
         // The mtime rides along with the walk instead of being fetched by a
         // second stat per file, so it has to be the *same value* the old
-        // `fs::metadata` path produced — the incremental skip compares it for
+        // `fs::metadata` path produced. The incremental skip compares it for
         // exact equality against what is stored in the DB.
         let dir = tmpdir("disc_mtime");
         let file = dir.join("top.png");
@@ -1047,7 +1047,7 @@ mod tests {
         existing.insert(under.to_string_lossy().into_owned(), 1.0);
         existing.insert(outside.to_string_lossy().into_owned(), 2.0);
 
-        // Nothing discovered under root → the under-root row is stale, the
+        // Nothing discovered under root, so the under-root row is stale, the
         // outside row is left alone.
         let deleted = prune_stale(&c, &root, &[], &existing).unwrap();
         assert_eq!(deleted, 1);
@@ -1064,8 +1064,8 @@ mod tests {
     #[test]
     fn index_directory_full_run_counts_are_consistent() {
         // Deterministic regardless of whether libtesseract is present: an
-        // image either OCRs (Empty/Text → stored) or the engine is missing
-        // (Failed → not stored), but every processed image lands in exactly
+        // image either OCRs (Empty/Text, stored) or the engine is missing
+        // (Failed, not stored), but every processed image lands in exactly
         // one of indexed/updated/failed.
         let dir = tmpdir("run");
         write_png(&dir.join("a.png"));
@@ -1087,7 +1087,7 @@ mod tests {
         assert!(stats.duration_seconds >= 0.0);
 
         // Second incremental run: unchanged files are either skipped (if they
-        // were stored) or re-failed (if the engine is absent) — never both.
+        // were stored) or re-failed (if the engine is absent), never both.
         let opts2 = IndexOptions {
             full_reindex: false,
             ..opts
@@ -1102,8 +1102,8 @@ mod tests {
     #[test]
     fn failed_log_records_every_failure_and_only_failures() {
         // One undecodable file guarantees a failure with or without
-        // libtesseract; one real PNG is a failure only when the engine is
-        // missing. So the log must have one line per counted failure — the
+        // libtesseract. One real PNG is a failure only when the engine is
+        // missing. So the log must have one line per counted failure. That is the
         // invariant that makes it usable as the re-run worklist.
         let dir = tmpdir("faillog");
         write_png(&dir.join("real.png"));
@@ -1271,7 +1271,7 @@ mod tests {
     fn an_unmeasured_estimate_is_vaguer_than_a_sampled_one() {
         assert_eq!(estimate_band(None), estimate_band(Some(0)));
         assert!(estimate_band(None) > estimate_band(Some(SAMPLE_IMAGES as u32 - 1)));
-        // One timed image is not reassurance; it is allowed to read wider than
+        // One timed image is not reassurance. It is allowed to read wider than
         // no timed images at all.
         assert!(estimate_band(Some(1)) > estimate_band(Some(4)));
     }
@@ -1317,7 +1317,7 @@ mod tests {
     }
 
     // Resumability: a run killed at 90% must not start over. Nothing here needs
-    // libtesseract — the committed row *is* what a survived batch leaves behind,
+    // libtesseract. The committed row *is* what a survived batch leaves behind,
     // and the assertion is that the next run reads it as done.
     #[test]
     fn a_run_resumes_instead_of_reprocessing_what_was_already_committed() {
@@ -1374,7 +1374,7 @@ mod tests {
         };
         assert!((plan.estimated_seconds(0.5, 1) - 50.0).abs() < 1e-9);
 
-        // More workers, less wall clock — but sublinearly, and never below the
+        // More workers, less wall clock, but sublinearly, and never below the
         // point where adding threads stops buying anything.
         let eight = plan.estimated_seconds(0.5, 8);
         assert!(eight < plan.estimated_seconds(0.5, 4));

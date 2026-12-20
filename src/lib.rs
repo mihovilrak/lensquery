@@ -1,6 +1,6 @@
-//! LensQuery — offline full-text search over the text inside your images.
+//! LensQuery: offline full-text search over the text inside your images.
 //!
-//! The binary is a shim over [`cli`]; everything else here is the library the
+//! The binary is a shim over [`cli`]. Everything else here is the library the
 //! CLI drives. [`indexer`] walks a directory and OCRs what it finds via
 //! [`ocr`]/[`tess`], [`db`] owns the SQLite FTS5 index and query building,
 //! [`lang`] owns the language packs, [`watch`] drives incremental indexing

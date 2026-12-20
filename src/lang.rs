@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 /// Orientation and script detection. A legitimate download and a real Tesseract
-/// data file, but not a recognition model — see [`validate`].
+/// data file, but not a recognition model. See [`validate`].
 pub const OSD: &str = "osd";
 
 pub const OFFLINE_ENV_VAR: &str = "LENSQUERY_OFFLINE";
@@ -52,7 +52,7 @@ pub enum Error {
     )]
     OsdIsNotALanguage { spec: String },
 
-    #[error("empty language code in `{spec}` — expected codes joined by `+`, like `eng+hrv`")]
+    #[error("empty language code in `{spec}`, expected codes joined by `+`, like `eng+hrv`")]
     EmptyCode { spec: String },
 
     #[error(
@@ -61,7 +61,7 @@ pub enum Error {
     )]
     BadCode { code: String },
 
-    #[error("unknown language pack `{code}` — run `lq lang available` for the list")]
+    #[error("unknown language pack `{code}`. Run `lq lang available` for the list")]
     UnknownPack { code: String },
 
     #[error("no writable directory for language packs: {0}")]
@@ -120,7 +120,7 @@ pub fn parts(spec: &str) -> impl Iterator<Item = &str> {
 ///
 /// Rejects `osd` loudly rather than filtering it out: someone who typed it
 /// believes it does something, and a silent drop leaves that belief intact.
-/// Unknown codes pass — a hand-placed custom `.traineddata` is legitimate, and
+/// Unknown codes pass, because a hand-placed custom `.traineddata` is legitimate, and
 /// the missing-pack check in `cli` reports those with the actual install path.
 pub fn validate(spec: &str) -> Result<()> {
     for code in parts(spec) {
@@ -149,7 +149,7 @@ pub fn user_dir() -> Option<PathBuf> {
     Some(dirs::data_dir()?.join("lensquery").join("tessdata"))
 }
 
-/// True once the user directory holds at least one pack — the point at which
+/// True once the user directory holds at least one pack, which is the point where
 /// [`crate::tess`] starts preferring it over the one beside the library.
 pub fn user_dir_is_active() -> bool {
     user_dir().is_some_and(|d| codes_in(&d).next().is_some())
@@ -172,9 +172,9 @@ pub fn codes_in(dir: &Path) -> impl Iterator<Item = String> {
 /// Where the next `lq lang add` would write.
 ///
 /// Tesseract takes exactly one datapath, so installing next to the packs the
-/// system already provides keeps them all visible; that works for a Homebrew
+/// system already provides keeps them all visible. That works for a Homebrew
 /// or a portable install and not for `/usr/share`. The fallback is a directory
-/// LensQuery owns — which then becomes the active one, hiding whatever sat
+/// LensQuery owns, and it then becomes the active one, hiding whatever sat
 /// beside the library. Callers are expected to say so out loud: see
 /// [`shadowed_by_install`].
 pub fn install_dir() -> Result<PathBuf> {
@@ -214,7 +214,7 @@ pub fn shadowed_by_install(install: &Path) -> Vec<String> {
 /// pack it becomes the only one it reads and everything beside the library goes
 /// invisible. The caller asks [`shadowed_by_install`] what that would cost
 /// *before* installing anything, then calls this once the install has actually
-/// happened — a failed download must not leave the search path moved.
+/// happened, so a failed download must not leave the search path moved.
 pub fn adopt(from: &Path, install: &Path, codes: &[String]) -> Result<()> {
     for code in codes {
         let name = format!("{code}.traineddata");
@@ -240,7 +240,7 @@ fn is_writable(dir: &Path) -> bool {
 }
 
 /// The pack matching the system locale, if there is one and it is not already
-/// installed. Only ever a suggestion — a language nobody asked for costs index
+/// installed. This is only ever a suggestion. A language nobody asked for costs index
 /// time on every image, so it is never added on our own initiative.
 pub fn suggest_from_locale() -> Option<(&'static str, &'static Pack)> {
     let locale = sys_locale::get_locale()?;
@@ -372,7 +372,7 @@ pub fn fetch(
 }
 
 /// ISO 639-1 to the Tesseract pack for it. Only where the mapping is
-/// unambiguous — `zh` deliberately has no entry, because guessing between
+/// unambiguous: `zh` deliberately has no entry, because guessing between
 /// simplified and traditional is worse than saying nothing.
 const LOCALE_TO_PACK: &[(&str, &str)] = &[
     ("af", "afr"),
@@ -542,7 +542,7 @@ mod tests {
     #[test]
     fn offline_is_off_unless_the_flag_or_a_meaningful_env_value_says_so() {
         assert!(is_offline(true));
-        // The env var is process-global; only the flag path is safe to assert
+        // The env var is process-global. Only the flag path is safe to assert
         // here without racing other tests.
     }
 

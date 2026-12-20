@@ -29,7 +29,7 @@ for p in "${patterns[@]}"; do
 done
 
 # Corpus filenames from the author's private test set. These are the shapes
-# that showed up in the predecessor repo's docs; they must never reappear.
+# that showed up in the predecessor repo's docs. They must never reappear.
 corpus=(
   'IMG-[0-9]{8}-WA[0-9]{4}'     # WhatsApp media
   'Screenshot_[0-9]{8}-[0-9]{6}'

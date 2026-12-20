@@ -27,7 +27,7 @@ package manager, shows the command and asks before running it.
 cargo install lensquery
 ```
 
-There are also prebuilt binaries if you don't have a Rust toolchain; see
+There are also prebuilt binaries if you don't have a Rust toolchain. See
 [Install](../README.md#install). Either way you get two identical commands, `lq`
 and `lensquery`. This guide uses `lq`.
 

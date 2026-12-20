@@ -2,8 +2,8 @@
 //!
 //! The one thing a `--json` flag reliably gets wrong is letting human chatter
 //! onto stdout, where it corrupts the very stream a script is parsing. That is
-//! only observable across a process boundary — inside the crate, `println!`
-//! and `eprintln!` are equally invisible — so these tests run `lq` and read the
+//! only observable across a process boundary. Inside the crate, `println!`
+//! and `eprintln!` are equally invisible, so these tests run `lq` and read the
 //! two streams apart.
 //!
 //! Key *order* is asserted, not just presence: it is documented in
@@ -45,7 +45,7 @@ impl Drop for TempDir {
 }
 
 /// Two rows sharing a porter token, one with a language recorded and one
-/// without — the pre-`files.lang` case that must serialize as `null`.
+/// without, which is the pre-`files.lang` case that must serialize as `null`.
 fn seeded_db(dir: &TempDir) -> PathBuf {
     let db_path = dir.join("index.db");
     let conn = lensquery::db::connect(&db_path).expect("open seed db");

@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-09-25
-- **Supersedes:** -
+- **Supersedes:** none
 
 ## Context
 
@@ -12,7 +12,7 @@ duplicate that pipeline or spread backend switches through the indexer.
 
 The boundary has two traps. An OCR result has three states (`Text`, `Empty`,
 `Failed`), and not every engine reports per-word confidence. A generic string
-result would collapse the first distinction; a bare `min_conf` argument would
+result would collapse the first distinction. A bare `min_conf` argument would
 invite an engine without confidence data to ignore a user-visible setting.
 
 ## Decision
@@ -22,7 +22,7 @@ language and layout intent, and return the existing `Ocr` enum. The trait also
 reports availability and `ConfidenceSupport`, and has a per-thread `shutdown`
 hook because expensive recognizer handles belong to worker threads.
 
-The indexer stores a `&dyn Engine` in `IndexOptions`; it does not switch on a
+The indexer stores a `&dyn Engine` in `IndexOptions`. It does not switch on a
 backend name. The CLI/config layer resolves names through `ocr::engine` once,
 before workers start. Unknown and unavailable engines fail instead of falling
 back silently. A positive `--min-conf` is rejected for a backend that reports
@@ -41,7 +41,7 @@ files, while `tesseract` is the public name.
 - Engines without word confidence remain usable with `--min-conf 0`, but can
   never pretend that the configured threshold was applied.
 - The trait is synchronous. A backend whose native API is asynchronous adapts
-  at its boundary; the worker pool and transaction model do not change.
+  at its boundary. The worker pool and transaction model do not change.
 
 ## Reconsider when
 

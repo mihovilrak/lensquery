@@ -10,7 +10,7 @@
 //!    hangs forever. Every test here that reads a block reads it *before*
 //!    sending the next line, with a timeout that kills the child instead of
 //!    wedging the suite.
-//! 2. **`cmd_serve` itself** — flag resolution (`--db`, `--limit`, `--snippet`),
+//! 2. **`cmd_serve` itself**: flag resolution (`--db`, `--limit`, `--snippet`),
 //!    the exit code, and what happens on a database that cannot be opened. None
 //!    of that is reachable from `serve_loop`.
 //!
@@ -33,7 +33,7 @@ const BLOCK_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A scratch directory that removes itself. `Cargo.toml` has no
 /// `[dev-dependencies]` (see the crate's build notes), so this is the local
-/// stand-in for `tempfile` — 15 lines, no registry access.
+/// stand-in for `tempfile`, at 15 lines and with no registry access.
 struct TempDir(PathBuf);
 
 impl TempDir {
@@ -88,7 +88,7 @@ fn serve_command(db_path: &Path, extra: &[&str]) -> Command {
 }
 
 /// Feed the whole session at once and wait for the process to end. Use this
-/// when the test is about the exit code or the transcript as a whole; use
+/// when the test is about the exit code or the transcript as a whole. Use
 /// [`Session`] when it is about the server answering *while* it is still
 /// reading.
 fn run_session(db_path: &Path, extra: &[&str], input: &str) -> Output {
@@ -144,7 +144,7 @@ impl Session {
     }
 
     /// Read one blank-line-terminated block. Kills the child and fails the test
-    /// if the block does not arrive — an unflushed writer would otherwise hang
+    /// if the block does not arrive. An unflushed writer would otherwise hang
     /// the whole suite, which is the exact bug this file exists to catch.
     fn block(&mut self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
@@ -168,8 +168,8 @@ impl Session {
 }
 
 /// Split a transcript the way a client does: lines until a blank one are one
-/// block. Panics on an unterminated trailing block — the deadlock the protocol
-/// exists to prevent.
+/// block. Panics on an unterminated trailing block, which is the deadlock the
+/// protocol exists to prevent.
 fn blocks(out: &Output) -> Vec<Vec<String>> {
     let text = stdout_of(out);
     let mut all = Vec::new();
@@ -200,7 +200,7 @@ fn serve_answers_a_query_before_the_next_line_is_written() {
     s.send("total");
     assert_eq!(s.block(), vec!["/a.png".to_string()]);
 
-    // Second round-trip on the same warm process — the point of `serve`.
+    // Second round-trip on the same warm process, which is the point of `serve`.
     s.send("grocery");
     assert_eq!(s.block(), vec!["/c.png".to_string()]);
 
@@ -235,7 +235,7 @@ fn serve_quit_stops_reading_the_rest_of_stdin() {
 fn serve_limit_flag_sets_the_starting_limit() {
     let dir = TempDir::new("limit");
     let db_path = seeded_db(&dir);
-    // Two rows match "invoice"; the flag has to survive the u32 -> i64 hop in
+    // Two rows match "invoice". The flag has to survive the u32 -> i64 hop in
     // `cmd_serve` for this to be 1 rather than 2.
     let out = run_session(&db_path, &["--limit", "1"], "invoice\n");
     assert_eq!(blocks(&out)[0].len(), 1);
@@ -283,7 +283,7 @@ fn serve_substring_flag_reaches_the_pipe() {
 fn serve_fuzzy_flag_reaches_the_pipe() {
     let dir = TempDir::new("fuzzy");
     let db_path = seeded_db(&dir);
-    // A typo, not a substring — nothing but the vocabulary walk reaches it.
+    // A typo, not a substring. Nothing but the vocabulary walk reaches it.
     let out = run_session(&db_path, &["--limit", "10", "--fuzzy"], "invoce\n");
     assert_eq!(blocks(&out)[0].len(), 2);
 }

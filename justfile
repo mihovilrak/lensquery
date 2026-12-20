@@ -1,5 +1,5 @@
 # LensQuery dev commands. `just --list` for the menu, `just check` before you
-# open a PR — it is exactly what CI runs.
+# open a PR. It is exactly what CI runs.
 
 default:
     @just --list
@@ -7,7 +7,7 @@ default:
 # Everything CI checks, in the order that fails fastest.
 check: lint test privacy
 
-# Formatting and lints. Warnings are errors here; fix them rather than
+# Formatting and lints. Warnings are errors here. Fix them rather than
 # `#[allow]`-ing them unless you can say why in a comment.
 lint:
     cargo fmt --check
@@ -17,7 +17,7 @@ fmt:
     cargo fmt
 
 # The whole suite: unit tests, plus the `lq serve` integration tests that drive
-# the real binary over stdin. No `--lib` — the integration tests are the ones
+# the real binary over stdin. No `--lib`, because the integration tests are the ones
 # that catch protocol regressions.
 test:
     cargo test
@@ -40,13 +40,13 @@ install:
 doctor:
     cargo run --quiet --bin lq -- doctor
 
-# Regenerate tests/fixtures/*.png. Only needed when adding a fixture; the
+# Regenerate tests/fixtures/*.png. Only needed when adding a fixture. The
 # checked-in PNGs are the test contract. Requires Python + Pillow.
 fixtures:
     python scripts/make_fixtures.py
 
 # Indexing throughput on DIR, staged so you can see where the time goes.
-# Bring your own images — no corpus ships with this repo.
+# Bring your own images. No corpus ships with this repo.
 stage-profile dir:
     cargo run --release --example stage_profile -- "{{dir}}"
 
@@ -61,11 +61,11 @@ package:
     cargo publish --dry-run
 
 # What a `git tag` would publish, without building anything. Needs `dist`
-# (cargo-dist) on PATH — see docs/packaging.md.
+# (cargo-dist) on PATH. See docs/packaging.md.
 dist-plan:
     dist plan
 
 # Regenerate .github/workflows/release.yml. Run after every edit to
-# dist-workspace.toml; the workflow is generated and must not be hand-edited.
+# dist-workspace.toml. The workflow is generated and must not be hand-edited.
 dist-generate:
     dist generate

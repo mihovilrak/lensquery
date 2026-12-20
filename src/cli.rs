@@ -5,12 +5,12 @@
 //! invocation, and resolved CLI flag > config file > built-in default.
 //!
 //! **The output contract is that `lq` composes with other tools.** Results go
-//! to stdout and only results do — paths one per line for `search`,
+//! to stdout and only results do: paths one per line for `search`,
 //! `key: value` for `status` and `doctor`. Progress bars, warnings, and errors
 //! go to stderr, so a pipe carries the answer and nothing else.
 //!
-//! Exit codes: 0 success; 1 a runtime user error (`search --open` with no
-//! results); 2 an environment or usage error (bad argument value, malformed
+//! Exit codes: 0 is success. 1 is a runtime user error (`search --open` with no
+//! results). 2 is an environment or usage error (bad argument value, malformed
 //! config, schema-version mismatch, missing libtesseract).
 
 use std::io::Write as _;
@@ -36,12 +36,12 @@ const EXIT_USER: u8 = 1;
 const EXIT_ENV: u8 = 2;
 
 #[derive(Parser)]
-#[command(name = "lq", version = VERSION, about = "LensQuery — local offline image text search")]
+#[command(name = "lq", version = VERSION, about = "LensQuery: local offline image text search")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
-    /// Never touch the network. Only `lq lang add` would; this makes it say so
-    /// instead. `LENSQUERY_OFFLINE=1` does the same for a whole shell.
+    /// Never touch the network. Only `lq lang add` would, and this makes it say
+    /// so instead. `LENSQUERY_OFFLINE=1` does the same for a whole shell.
     #[arg(long, global = true)]
     offline: bool,
 }
@@ -57,7 +57,7 @@ enum Command {
     /// Answer queries from stdin in one warm process.
     ///
     /// `lq search` pays a fresh process spawn per query (36.3 ms measured, and
-    /// none of it is search); this pays it once and then answers on an already
+    /// none of it is search). This pays it once and then answers on an already
     /// open connection. Protocol is deliberately line-oriented so it composes
     /// with a shell: see `cmd_serve`.
     Serve(ServeArgs),
@@ -93,7 +93,7 @@ enum Command {
     },
 }
 
-/// `lq lang` — everything about which languages LensQuery can read.
+/// `lq lang`: everything about which languages LensQuery can read.
 #[derive(Args)]
 struct LangArgs {
     #[command(subcommand)]
@@ -149,8 +149,8 @@ struct SearchArgs {
     /// Match anywhere inside a word: `nvoi` finds `invoice`.
     #[arg(long, conflicts_with_all = ["fuzzy", "fuzzy_distance"])]
     substring: bool,
-    /// Append the matched excerpt to each result line. On by default; kept so
-    /// a script can ask for the default explicitly.
+    /// Append the matched excerpt to each result line. On by default. The flag
+    /// exists so a script can ask for the default explicitly.
     #[arg(long)]
     snippet: bool,
     /// Paths only, no excerpt.
@@ -164,25 +164,25 @@ struct SearchArgs {
     verbose: bool,
 }
 
-/// `lq serve` flags — the session's starting state. Everything here except the
+/// `lq serve` flags, which set the session's starting state. Everything here except the
 /// database is changeable mid-session with a `:` directive.
 #[derive(Args)]
 struct ServeArgs {
     #[arg(long = "db")]
     db_path: Option<PathBuf>,
-    /// Starting result limit; changeable per session with `:limit N`.
+    /// Starting result limit. Change it mid-session with `:limit N`.
     #[arg(long)]
     limit: Option<u32>,
-    /// Start typo-tolerant; toggle with `:fuzzy on|off`.
+    /// Start typo-tolerant. Toggle with `:fuzzy on|off`.
     #[arg(long)]
     fuzzy: bool,
     /// Edits a word may be off by under `--fuzzy`. Default scales with length.
     #[arg(long = "fuzzy-distance", value_parser = clap::value_parser!(u32).range(0..=fuzzy::MAX_DISTANCE as i64))]
     fuzzy_distance: Option<u32>,
-    /// Start in substring mode; toggle with `:substring on|off`.
+    /// Start in substring mode. Toggle with `:substring on|off`.
     #[arg(long, conflicts_with_all = ["fuzzy", "fuzzy_distance"])]
     substring: bool,
-    /// Start with excerpts on; toggle with `:snippet on|off`.
+    /// Start with excerpts on. Toggle with `:snippet on|off`.
     #[arg(long)]
     snippet: bool,
     /// Print scores alongside paths.
@@ -191,8 +191,8 @@ struct ServeArgs {
 }
 
 /// `lq index` flags, grouped so `cmd_index` takes one argument instead of ten
-/// (four of which were adjacent `bool`/`Option<String>` — transposable without
-/// a compile error).
+/// (four of which were adjacent `bool`/`Option<String>` and could be swapped
+/// without a compile error).
 #[derive(Args)]
 struct IndexArgs {
     /// Directory of images to index (recursive).
@@ -203,7 +203,7 @@ struct IndexArgs {
     /// Re-OCR every file even if mtime is unchanged.
     #[arg(long = "full-reindex")]
     full_reindex: bool,
-    /// Report what this run would do — image counts and an estimated time —
+    /// Report what this run would do (image counts and an estimated time)
     /// and exit without OCRing or writing anything.
     ///
     /// Times a few of your own images to make the estimate, so it costs a
@@ -213,20 +213,20 @@ struct IndexArgs {
     /// Tesseract language string.
     #[arg(long)]
     lang: Option<String>,
-    /// Worker threads; 0 = auto (cpu count).
+    /// Worker threads. 0 = auto (cpu count).
     #[arg(long)]
     workers: Option<u32>,
     /// OCR engine: "auto" or "tesseract" ("dll" is a legacy alias).
     #[arg(long)]
     engine: Option<String>,
-    /// Word-confidence floor (0-100); words below it are dropped.
+    /// Word-confidence floor (0-100). Words below it are dropped.
     #[arg(long = "min-conf")]
     min_conf: Option<f32>,
     /// Two-arm OCR: re-read near-empty pages as a uniform text block.
     ///
     /// Off by default because it roughly doubles OCR cost on the images it
     /// triggers on, and OCR is ~90% of indexing. Turn it on for archival
-    /// indexing — a one-off pass over a corpus you will search for years,
+    /// indexing: a one-off pass over a corpus you will search for years,
     /// where a slower index is paid once and a missed page is paid every
     /// search. Leave it off for repeated incremental runs.
     #[arg(long)]
@@ -238,15 +238,15 @@ struct IndexArgs {
     /// Word count at or below which `--thorough` re-reads a page (default 3).
     ///
     /// Inert without `--thorough`. Raise it to catch pages the primary pass
-    /// read only a caption from; `0` restricts the second arm to pages it
-    /// found nothing in at all. 3 was measured against 1 and 5 and held — 5
-    /// gained nothing for twice the extra cost — but that was one corpus, and
+    /// read only a caption from. `0` restricts the second arm to pages it
+    /// found nothing in at all. 3 was measured against 1 and 5 and held (5
+    /// gained nothing for twice the extra cost), but that was one corpus, and
     /// this flag exists so a denser one can disagree.
     #[arg(long = "thorough-trigger-words")]
     thorough_trigger_words: Option<u32>,
-    /// Write every failed image (path + reason) to this file — truncated at
-    /// start, so it describes this run — turning a bare failure count into a
-    /// worklist.
+    /// Write every failed image (path + reason) to this file, turning a bare
+    /// failure count into a worklist. The file is truncated at start, so it
+    /// describes this run only.
     #[arg(long = "failed-log")]
     failed_log: Option<PathBuf>,
     /// Verbose logging to stderr.
@@ -254,8 +254,8 @@ struct IndexArgs {
     verbose: bool,
 }
 
-/// `lq watch` flags — `index`'s, minus the two a long-running process cannot
-/// mean: no `--full-reindex` (a watcher indexes what changed) and no
+/// `lq watch` flags. These are `index`'s, minus the two a long-running process
+/// cannot mean: no `--full-reindex` (a watcher indexes what changed) and no
 /// `--failed-log` (nothing marks the end of a run to write one at).
 #[derive(Args)]
 struct WatchArgs {
@@ -267,13 +267,13 @@ struct WatchArgs {
     /// Tesseract language string.
     #[arg(long)]
     lang: Option<String>,
-    /// Worker threads; 0 = auto (half the cpu count).
+    /// Worker threads. 0 = auto (half the cpu count).
     #[arg(long)]
     workers: Option<u32>,
     /// OCR engine: "auto" or "tesseract" ("dll" is a legacy alias).
     #[arg(long)]
     engine: Option<String>,
-    /// Word-confidence floor (0-100); words below it are dropped.
+    /// Word-confidence floor (0-100). Words below it are dropped.
     #[arg(long = "min-conf")]
     min_conf: Option<f32>,
     /// Seconds of quiet before a batch of changes is indexed.
@@ -281,8 +281,8 @@ struct WatchArgs {
     /// A camera import or an unzip writes files for as long as it takes, each
     /// one an event, and OCR'ing a file still being written wastes the work
     /// twice. Waiting for the directory to fall silent turns the burst into
-    /// one batch. Shorten it for hand-dropped single files; lengthen it for a
-    /// source that copies in slow bursts.
+    /// one batch. Shorten it for hand-dropped single files, and lengthen it for
+    /// a source that copies in slow bursts.
     #[arg(long, default_value = "3.0")]
     debounce: f64,
     /// Two-arm OCR: re-read near-empty pages as a uniform text block.
@@ -300,7 +300,7 @@ struct WatchArgs {
 }
 
 pub fn main() -> ExitCode {
-    // Before any thread exists — see `tess::init_process_env`.
+    // Before any thread exists. See `tess::init_process_env`.
     tess::init_process_env();
     let cli = Cli::parse();
     match run(cli.command, cli.offline) {
@@ -313,7 +313,7 @@ pub fn main() -> ExitCode {
 }
 
 /// Dispatch a parsed command. `Err` is an environment/config failure the caller
-/// maps to exit 2; per-command user errors return their own `ExitCode`.
+/// maps to exit 2. Per-command user errors return their own `ExitCode`.
 fn run(command: Command, offline: bool) -> anyhow::Result<ExitCode> {
     let cfg = config::load(None)?;
     match command {
@@ -342,7 +342,7 @@ fn preflight(
     lang: &str,
     explicit_lang: bool,
 ) -> Result<&'static dyn ocr::Engine, ExitCode> {
-    // `cli` — shelling out to the `tesseract` executable per image — parses but
+    // `cli` (shelling out to the `tesseract` executable per image) parses but
     // has no implementation here. Accepting it and quietly doing library work
     // instead would misreport what ran, so it is rejected by name.
     let engine = match engine_name {
@@ -427,7 +427,7 @@ fn cmd_index(cfg: &config::Config, args: IndexArgs) -> anyhow::Result<ExitCode> 
     let effective_db = args.db_path.unwrap_or_else(|| cfg.default_db.clone());
     let effective_workers = args.workers.unwrap_or(cfg.workers) as usize;
     // Either flag beats the config default, and `--no-thorough` beats
-    // `--thorough`; without it a config `thorough = true` could not be turned
+    // `--thorough`. Without it a config `thorough = true` could not be turned
     // off from the command line at all.
     let effective_thorough = if args.no_thorough {
         false
@@ -484,7 +484,7 @@ fn cmd_index(cfg: &config::Config, args: IndexArgs) -> anyhow::Result<ExitCode> 
     Ok(ExitCode::SUCCESS)
 }
 
-/// `lq index --dry-run` — the size and shape of the run, before an hour of CPU.
+/// `lq index --dry-run`: the size and shape of the run, before an hour of CPU.
 ///
 /// The counts are exact. The time is not, and is printed as a range for that
 /// reason: it comes from timing a few of this corpus's own images (which pins
@@ -500,7 +500,7 @@ fn dry_run_report(
 ) -> anyhow::Result<ExitCode> {
     let plan = indexer::dry_run(directory, db_path)?;
 
-    println!("Dry run — nothing was OCR'd and nothing was written.");
+    println!("Dry run: nothing was OCR'd and nothing was written.");
     println!(
         "  would OCR     {} images ({} new, {} changed)",
         plan.to_process, plan.new_files, plan.changed
@@ -532,7 +532,7 @@ fn dry_run_report(
             println!("                {rate:.2} s/image, timed on {images} of your own images")
         }
         None => println!(
-            "                {per_image:.2} s/image — the published rate; no image \
+            "                {per_image:.2} s/image, the published rate. No image \
              in the sample could be read here"
         ),
     }
@@ -557,7 +557,7 @@ fn human_duration(seconds: f64) -> String {
     }
 }
 
-/// `lq watch` — index changes as they arrive, until the process is killed.
+/// `lq watch`: index changes as they arrive, until the process is killed.
 ///
 /// Nothing goes to stdout: the output contract gives stdout to results, and a
 /// watcher produces none. `lq watch ~/shots 2>>watch.log` is therefore the
@@ -621,7 +621,7 @@ fn cmd_watch(cfg: &config::Config, args: WatchArgs) -> anyhow::Result<ExitCode> 
     let debounce = args.debounce;
     let report = |ev: watch::Event| match ev {
         watch::Event::Ready(root) => eprintln!(
-            "watching {} ({} workers, {debounce:.1}s debounce) — Ctrl-C to stop",
+            "watching {} ({} workers, {debounce:.1}s debounce), Ctrl-C to stop",
             root.display(),
             effective_workers,
         ),
@@ -646,7 +646,7 @@ fn cmd_watch(cfg: &config::Config, args: WatchArgs) -> anyhow::Result<ExitCode> 
 
 /// The first code in `spec` that Tesseract would not find.
 ///
-/// Only meaningful once we can see a populated tessdata directory; with none
+/// Only meaningful once we can see a populated tessdata directory. With none
 /// resolved there is nothing to compare against, and guessing "missing" would
 /// block a run that works. `available_langs` is the same listing Tesseract
 /// itself would produce.
@@ -760,7 +760,7 @@ fn lang_available(filter: Option<&str>) -> anyhow::Result<ExitCode> {
         };
         let kind = match pack.kind {
             lang::Kind::Language => "",
-            lang::Kind::Detector => "\tdetector — not for --lang",
+            lang::Kind::Detector => "\tdetector, not for --lang",
         };
         println!(
             "{}\t{}\t{}\t{status}{kind}",
@@ -843,7 +843,7 @@ fn lang_add(codes: &[String], offline: bool) -> anyhow::Result<ExitCode> {
                 if pack.kind == lang::Kind::Detector {
                     eprintln!(
                         "note: {code} detects orientation and script. It is not a \
-                         language — leave it out of --lang."
+                         language, so leave it out of --lang."
                     );
                 }
             }
@@ -864,7 +864,7 @@ fn lang_remove(codes: &[String], yes: bool) -> anyhow::Result<ExitCode> {
             return Ok(ExitCode::from(EXIT_ENV));
         }
     };
-    // Only worth asking when someone is there to answer; a pipeline that typed
+    // Only worth asking when someone is there to answer. A pipeline that typed
     // the codes out already meant them.
     if !yes && std::io::IsTerminal::is_terminal(&std::io::stdin()) {
         eprint!("Remove {} from {}? [y/N] ", codes.join(", "), dir.display());
@@ -888,7 +888,7 @@ fn lang_remove(codes: &[String], yes: bool) -> anyhow::Result<ExitCode> {
         // `lq lang remove` from quietly undoing a system package manager.
         match tess::available_langs().iter().any(|i| i == code) {
             true => eprintln!(
-                "error: {code} is installed outside {} — it came from the system \
+                "error: {code} is installed outside {}. It came from the system \
                  Tesseract, so remove it the same way it was installed.",
                 dir.display()
             ),
@@ -971,7 +971,7 @@ fn cmd_search(cfg: &config::Config, args: SearchArgs) -> anyhow::Result<ExitCode
             Matcher::Substring => "No results found.",
         };
         // Nothing but JSON on stdout, so an empty result set is an empty stream
-        // and `jq` sees a valid — if zero-length — document either way.
+        // and `jq` sees a valid (if zero-length) document either way.
         if args.json {
             eprintln!("{msg}");
         } else {
@@ -1010,7 +1010,7 @@ enum Matcher {
     /// index the way FTS5 is fastest at.
     Standard,
     /// Typo- and misread-tolerant. `Some(n)` overrides the length-scaled edit
-    /// budget; `None` takes it.
+    /// budget. `None` takes it.
     Fuzzy(Option<u32>),
     /// Trigram substring: matches inside a word, exactly.
     Substring,
@@ -1052,19 +1052,19 @@ fn run_query(
 /// The `--json` wire format.
 ///
 /// Dedicated structs rather than `serde_json::json!`, because that macro's map
-/// is a `BTreeMap` and would silently alphabetize the keys; serde emits struct
+/// is a `BTreeMap` and would silently alphabetize the keys. serde emits struct
 /// fields in declaration order, so the order below is the order documented in
 /// [`docs/json-output.md`](../docs/json-output.md). Adding a field is
-/// backward-compatible, renaming or removing one is not — the same discipline
-/// [`crate::models`] is under.
+/// backward-compatible, renaming or removing one is not. [`crate::models`] is
+/// under the same rule.
 #[derive(serde::Serialize)]
 struct JsonHit<'a> {
     path: &'a str,
     score: f64,
     mtime: f64,
     lang: Option<&'a str>,
-    /// Absent, not null, when the excerpt was not requested — the one key that
-    /// varies with the flags.
+    /// Absent, not null, when the excerpt was not requested. This is the one
+    /// key that varies with the flags.
     #[serde(skip_serializing_if = "Option::is_none")]
     snippet: Option<&'a str>,
 }
@@ -1139,8 +1139,8 @@ struct JsonDoctor {
 ///
 /// Fixed field order so a caller can split on `\t` knowing only which flags it
 /// passed. The snippet is whitespace-collapsed in [`db`], so it can never
-/// introduce a second line and break the one-result-per-line contract — which
-/// in `serve` would also mean a spurious block terminator.
+/// introduce a second line and break the one-result-per-line contract. In
+/// `serve` that would also mean a spurious block terminator.
 fn result_line(r: &crate::models::SearchResult, verbose: bool) -> String {
     let mut line = if verbose {
         format!("{:.4}\t{}", r.score, r.path)
@@ -1159,29 +1159,29 @@ fn result_line(r: &crate::models::SearchResult, verbose: bool) -> String {
 /// This exists for one reason: a `lq search` invocation spends 36.3 ms getting
 /// to the point where it can run a query that itself takes single-digit
 /// milliseconds. That floor is process spawn plus dynamic linking, so no amount
-/// of work inside `search` can move it — the only way past it is to not spawn
+/// of work inside `search` can move it. The only way past it is to not spawn
 /// again. A tool driving LensQuery in a loop (a picker, an editor plugin, a
 /// batch script) pays the floor once here instead of once per query.
 ///
-/// Protocol — one response block per non-blank input line, always terminated by
+/// Protocol: one response block per non-blank input line, always terminated by
 /// a blank line, so a client can read until blank without counting:
 ///
-/// * blank line — ignored, no response block
-/// * `:quit` — exit 0
-/// * `:limit N` — set the result limit for subsequent queries
-/// * `:fuzzy on` / `:fuzzy off` — typo-tolerant matching
-/// * `:substring on` / `:substring off` — match inside words
-/// * `:snippet on` / `:snippet off` — append the matched excerpt to each line
-/// * anything else — a query; matching paths, one per line
+/// * blank line: ignored, no response block
+/// * `:quit`: exit 0
+/// * `:limit N`: set the result limit for subsequent queries
+/// * `:fuzzy on` / `:fuzzy off`: typo-tolerant matching
+/// * `:substring on` / `:substring off`: match inside words
+/// * `:snippet on` / `:snippet off`: append the matched excerpt to each line
+/// * anything else: a query, answered with matching paths, one per line
 ///
 /// Paths are never empty, so a blank line is unambiguously a terminator. A bad
 /// directive or a failed query reports to stderr and still emits its (empty)
 /// block, so a client never blocks waiting for a response that isn't coming.
-/// Consequence of the `:` prefix: a query cannot begin with a colon — FTS5 has
+/// Consequence of the `:` prefix: a query cannot begin with a colon. FTS5 has
 /// no leading-colon syntax, so nothing searchable is lost.
 fn cmd_serve(cfg: &config::Config, args: ServeArgs) -> anyhow::Result<ExitCode> {
     let effective_db = args.db_path.unwrap_or_else(|| cfg.default_db.clone());
-    // Opened once, held for the whole session — this is the entire point.
+    // Opened once and held for the whole session. That is the entire point.
     let conn = db::connect(&effective_db)?;
 
     let stdin = std::io::stdin();
@@ -1202,7 +1202,7 @@ fn cmd_serve(cfg: &config::Config, args: ServeArgs) -> anyhow::Result<ExitCode> 
 }
 
 /// What a `serve` session carries between lines. `verbose` and
-/// `fuzzy_distance` are start-only (there is no directive for either); the
+/// `fuzzy_distance` are start-only (there is no directive for either). The
 /// rest is what the directives move. `fuzzy_distance` is kept even while the
 /// matcher is something else, so `:fuzzy on` restores the budget the session
 /// was started with rather than silently dropping back to the default.
@@ -1220,8 +1220,8 @@ struct ServeState {
 /// Split out from [`cmd_serve`] so the loop can be driven from a test without
 /// spawning a process and without owning the real stdin/stdout. The contract
 /// this enforces, and what the tests pin: a `:`-prefixed line is a directive,
-/// anything else is a query, and **every** input line — directive, query, hit
-/// or miss — is answered with a block terminated by one blank line, flushed
+/// anything else is a query, and **every** input line (directive, query, hit
+/// or miss) is answered with a block terminated by one blank line, flushed
 /// before the next read.
 fn serve_loop<R: std::io::BufRead, W: std::io::Write>(
     conn: &rusqlite::Connection,
@@ -1301,7 +1301,7 @@ fn cmd_compact(cfg: &config::Config, db_path: Option<PathBuf>) -> anyhow::Result
     let effective_db = db_path.unwrap_or_else(|| cfg.default_db.clone());
     if !effective_db.exists() {
         eprintln!(
-            "error: no database at {} — nothing to compact.",
+            "error: no database at {}, nothing to compact.",
             effective_db.display()
         );
         return Ok(ExitCode::from(EXIT_ENV));
@@ -1437,7 +1437,7 @@ fn cmd_doctor_install(yes: bool) -> anyhow::Result<ExitCode> {
 /// Collect every diagnostic once, so the two renderers cannot drift apart.
 ///
 /// Gathering and printing were one function until `--json` needed the same
-/// facts in a different shape; splitting them is what keeps `lq doctor` and
+/// facts in a different shape. Splitting them is what keeps `lq doctor` and
 /// `lq doctor --json` describing the same machine.
 fn doctor(cfg: &config::Config, db_path: Option<PathBuf>) -> anyhow::Result<JsonDoctor> {
     let effective_db = db_path.unwrap_or_else(|| cfg.default_db.clone());
@@ -1510,7 +1510,7 @@ fn print_doctor(d: &JsonDoctor) {
         d.libtesseract_search.len()
     );
     for a in &d.libtesseract_search {
-        println!("  {} — {}", a.path, a.outcome);
+        println!("  {}: {}", a.path, a.outcome);
     }
     for hint in &d.hints {
         println!("  hint: {hint}");
@@ -1549,7 +1549,7 @@ fn print_doctor(d: &JsonDoctor) {
 /// Why a candidate library was rejected, or that it was accepted.
 ///
 /// "libtesseract: not found" on its own sends people down the wrong path,
-/// because the two most common causes do not look like absence — an
+/// because the two most common causes do not look like absence. An
 /// architecture mismatch and a missing dependency of libtesseract's own both
 /// report as a failed load of a file that is definitely there. Showing the
 /// loader's own message for each candidate is the difference between "install
@@ -1559,7 +1559,7 @@ fn outcome_text(outcome: &tess::Outcome) -> String {
         tess::Outcome::NotFound => "not present".to_string(),
         tess::Outcome::OpenFailed(e) => format!("load failed: {e}"),
         tess::Outcome::MissingSymbols => "loaded, but no Tesseract C API symbols".to_string(),
-        tess::Outcome::Loaded => "OK — using this one".to_string(),
+        tess::Outcome::Loaded => "OK, using this one".to_string(),
     }
 }
 
@@ -1598,8 +1598,8 @@ fn new_progress_bar() -> indicatif::ProgressBar {
     ) {
         bar.set_style(style);
     }
-    // Without this the clock only moves when a batch commits — up to a minute
-    // of apparently frozen bar on slow images.
+    // Without this the clock only moves when a batch commits, which can mean up
+    // to a minute of apparently frozen bar on slow images.
     bar.enable_steady_tick(Duration::from_millis(500));
     bar
 }
@@ -1688,7 +1688,7 @@ mod tests {
     }
 
     /// Drive the loop over a canned session and return what a client would
-    /// read on stdout. stderr stays real stderr — the protocol lives on stdout.
+    /// read on stdout. stderr stays real stderr, since the protocol lives on stdout.
     fn serve(
         conn: &Connection,
         session: &str,
@@ -1825,7 +1825,7 @@ mod tests {
     #[test]
     fn serve_skips_blank_input_lines_entirely() {
         let conn = seeded_conn();
-        // A blank line is the *client's* terminator too; echoing a block back
+        // A blank line is the *client's* terminator too. Echoing a block back
         // for one would desynchronize a client that pads its writes.
         let out = serve(&conn, "\n   \ntotal\n", 10, Matcher::Standard, false);
         assert_eq!(out, "/a.png\n\n");
@@ -1937,8 +1937,8 @@ mod tests {
     #[test]
     fn serve_snippet_keeps_one_line_per_result_on_multiline_ocr() {
         // The failure this pins: OCR content is mostly newlines, and a raw
-        // snippet would emit one *inside* a block — which a client reading to
-        // the first blank line would take as the terminator, desynchronizing
+        // snippet would emit one *inside* a block, and a client reading to
+        // the first blank line would take that as the terminator, desynchronizing
         // every answer after it.
         let conn = db::connect(Path::new(":memory:")).unwrap();
         db::upsert_file(

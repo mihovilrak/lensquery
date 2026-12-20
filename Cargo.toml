@@ -17,7 +17,7 @@ categories = ["command-line-utilities", "text-processing", "multimedia::images"]
 exclude = ["/docs", "/scripts", "/.github", "/examples", "/assets/*.svg"]
 
 # Two names for one program. The crate is `lensquery` because `lq` was already
-# taken on crates.io; `lq` stays the primary binary because it is what the docs
+# taken on crates.io. `lq` stays the primary binary because it is what the docs
 # and muscle memory use. The `lensquery` alias exists for anyone whose `$PATH`
 # already has a different `lq` on it. Both are shims over `lensquery::cli`.
 # See docs/decisions/0004-crate-name-lensquery.md.
@@ -50,7 +50,7 @@ ureq = { version = "3.4.0", optional = true, default-features = false, features 
 sha2 = { version = "0.11.0", optional = true }
 sys-locale = "0.3.2"
 # `lq watch` only. Default features off drops the optional `crossbeam-channel`
-# and `serde` integrations — we debounce over a plain `std::sync::mpsc` — while
+# and `serde` integrations (we debounce over a plain `std::sync::mpsc`), while
 # `macos_fsevent` keeps the native macOS backend rather than the kqueue
 # fallback. Nothing here opens a socket, so it stays out of the `download`
 # feature.
@@ -70,9 +70,9 @@ strip = true
 # The profile that 'dist' will build with. It inherits `release` untouched on
 # purpose: dist's own template downgrades to `lto = "thin"` for build time, but
 # then the binary we hand people would be a different build from the one
-# `cargo install lensquery` produces. Release tags are rare; the extra CI
+# `cargo install lensquery` produces. Release tags are rare, and the extra CI
 # minutes are cheaper than that divergence. `panic = "unwind"` is inherited and
-# must stay that way — see the note on [profile.release].
+# must stay that way. See the note on [profile.release].
 [profile.dist]
 inherits = "release"
 

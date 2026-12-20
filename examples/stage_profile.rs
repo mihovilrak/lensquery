@@ -2,10 +2,10 @@
 //!
 //! This exists to answer one question with a measurement instead of an opinion:
 //! **how much of an image's cost is the recognizer, and therefore how much is
-//! even available to optimize?** The answer — recognize is ~84% — is what
+//! even available to optimize?** The answer (recognize is about 84%) is what
 //! closed SIMD, zero-copy decoding, and faster directory walking as
 //! optimization targets. Anyone who wants to reopen one of those should re-run
-//! this first; see [benchmarks](../docs/benchmarks.md) §1.
+//! this first. See [benchmarks](../docs/benchmarks.md) §1.
 //!
 //! Method, and why it is this method:
 //!
@@ -32,7 +32,7 @@ use lensquery::ocr;
 
 fn main() {
     // This profiler is single-threaded, so the lazy `setenv` was never a race
-    // here — but it read `OMP_THREAD_LIMIT` the indexer sets, and a profile run
+    // here, but it read `OMP_THREAD_LIMIT` the indexer sets, and a profile run
     // under different OpenMP settings than the thing being profiled is not a
     // measurement of the thing being profiled.
     lensquery::tess::init_process_env();
@@ -67,7 +67,7 @@ fn main() {
     };
 
     // `discover` pairs each file with the mtime it got free from the directory
-    // walk; the profiler indexes nothing, so it drops the mtimes here and keeps
+    // walk. The profiler indexes nothing, so it drops the mtimes here and keeps
     // working on plain paths.
     let mut paths: Vec<PathBuf> = indexer::discover(&dir)
         .into_iter()
@@ -141,7 +141,7 @@ fn main() {
     report(&kept, failed);
 }
 
-/// Fisher–Yates with a SplitMix64 stream — reproducible without a `rand` dep,
+/// Fisher-Yates with a SplitMix64 stream, reproducible without a `rand` dep,
 /// which this crate deliberately does not carry.
 fn shuffle<T>(items: &mut [T], seed: u64) {
     let mut state = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);

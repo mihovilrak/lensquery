@@ -8,7 +8,7 @@ is not a surprise to anyone.
 
 Run `lq doctor` and read its output. It prints the resolved Tesseract library
 and every path it tried, the visible language packs, the database path and
-schema version, and the active defaults — which is the answer to a large share
+schema version, and the active defaults, which is the answer to a large share
 of the questions people have.
 
 Then check [docs/troubleshooting.md](docs/troubleshooting.md). It is organised
@@ -18,8 +18,8 @@ symptom first.
 
 | You have | Go to |
 | --- | --- |
-| A bug, with a reproduction | GitHub Issues — include the full `lq doctor` output |
-| A crash or wrong result | GitHub Issues — include the command, the OS, and `lq doctor` |
+| A bug, with a reproduction | GitHub Issues. Include the full `lq doctor` output |
+| A crash or wrong result | GitHub Issues. Include the command, the OS, and `lq doctor` |
 | A question about how something works | GitHub Discussions |
 | A feature idea | GitHub Discussions first, so the design conversation happens before the code |
 | A security issue | Do **not** open an issue. See [SECURITY.md](SECURITY.md) |

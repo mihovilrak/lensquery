@@ -1,6 +1,6 @@
-# LensQuery — Troubleshooting
+# LensQuery troubleshooting
 
-Symptom → cause → fix. Add new entries as issues are encountered and resolved.
+Each entry is symptom, cause, fix. Add new entries as issues are encountered and resolved.
 Keep entries terse.
 
 **Start with `lq doctor`.** It prints the resolved libtesseract path, every
@@ -12,11 +12,11 @@ below are read off that output.
 
 ## Tesseract / OCR
 
-### `libtesseract: not found` — every image fails, or `lq index` exits 2
+### `libtesseract: not found`: every image fails, or `lq index` exits 2
 
 - **Cause:** no libtesseract shared library on the loader path. LensQuery loads
-  it at runtime (`dlopen`), so the binary installs and runs fine without it —
-  you only find out at index time.
+  it at runtime (`dlopen`), so the binary installs and runs fine without it.
+  You only find out at index time.
 - **Fix:** `lq doctor --install` runs the right package manager for you, or:
   - Windows: `winget install UB-Mannheim.TesseractOCR`, then open a new shell.
   - macOS: `brew install tesseract tesseract-lang`.
@@ -25,19 +25,19 @@ below are read off that output.
 
 ### `lq doctor` lists the right path but the outcome is `OpenFailed`
 
-- **Cause #1:** architecture mismatch — a 32-bit DLL against a 64-bit `lq`, or
+- **Cause #1:** architecture mismatch, such as a 32-bit DLL against a 64-bit `lq`, or
   x86_64 vs arm64 on macOS.
 - **Cause #2 (the sneaky one):** the library was found and *its own*
-  dependencies were not. libtesseract pulls in leptonica and ICU; a missing
+  dependencies were not. libtesseract pulls in leptonica and ICU. A missing
   `libicudt*` looks identical to a missing libtesseract from the point of view
   of the loader.
 - **Fix:** the `OpenFailed(..)` string in `lq doctor` carries the OS loader
-  message — read it. On Windows, check that the DLLs sitting next to
+  message. Read it. On Windows, check that the DLLs sitting next to
   `libtesseract-5.dll` are all present.
 
 ### `lq doctor` says `MissingSymbols`
 
-- **Cause:** the file loaded but exports no Tesseract C API — usually a
+- **Cause:** the file loaded but exports no Tesseract C API. It is usually a
   same-named library from something else, or a C++-only build.
 - **Fix:** point `LENSQUERY_TESSERACT_LIB` at the correct file directly. It
   bypasses the search entirely.
@@ -50,7 +50,7 @@ below are read off that output.
 
 ### `Failed loading language 'hrv'` / `tesseract_langs` is missing a language
 
-- **Cause:** only `eng` ships with most Tesseract packages; other languages are
+- **Cause:** only `eng` ships with most Tesseract packages. Other languages are
   separate data files.
 - **Fix:**
   - Windows: tick "Additional language data" in the UB-Mannheim installer.
@@ -70,7 +70,7 @@ below are read off that output.
 ### OCR result is garbage or mostly empty
 
 - **Cause #1:** the image is small and was not upscaled. Below `MIN_WIDTH`
-  (1000 px) the pipeline upscales to 1200 px; not upscaling is a measured loss.
+  (1000 px) the pipeline upscales to 1200 px, because not upscaling is a measured loss.
 - **Cause #2:** the page is dense prose and the default sparse mode (psm 11) is
   the wrong fit.
 - **Cause #3:** `--min-conf` is filtering real words. The default floor is 40.
@@ -81,7 +81,7 @@ below are read off that output.
 ### `Summary: 0 indexed, 0 updated, N failed`
 
 - **Cause:** Tesseract is missing, or every language in `--lang` failed to load.
-- **Fix:** `lq doctor` first. Re-run with `--failed-log failed.txt` — each line
+- **Fix:** `lq doctor` first. Re-run with `--failed-log failed.txt`, where each line
   is `path<TAB>reason`.
 
 ---
@@ -91,7 +91,7 @@ below are read off that output.
 ### `database is locked`
 
 - **Cause:** WAL mode was not applied, or another process holds a write lock.
-- **Fix:** WAL is applied on every `connect()`; check that nothing else is
+- **Fix:** WAL is applied on every `connect()`. Check that nothing else is
   writing the same `.db`. A stale `-wal`/`-shm` pair next to the database is
   normal and is not the cause.
 
@@ -99,29 +99,29 @@ below are read off that output.
 
 - **Cause:** the database was written by an older LensQuery whose FTS5 rows do
   not carry the `rowid == files.id` invariant. There are no live migrations, by
-  design — a silent upgrade would return wrong results.
+  design, because a silent upgrade would return wrong results.
 - **Fix:** delete the `.db` and re-index.
 
-### Incremental skip not working — everything gets re-OCR-ed
+### Incremental skip not working, everything gets re-OCR-ed
 
 - **Cause #1:** `--full-reindex` is set. That is what it does.
 - **Cause #2:** mtime changed on a copy. FAT32 has 2-second mtime resolution,
-  NTFS 100 ns; a cross-filesystem copy shifts every timestamp.
+  NTFS 100 ns. A cross-filesystem copy shifts every timestamp.
 - **Cause #3 (Windows, symlinks):** the walk reports the mtime of the symlink
   itself, not of its target, so edits behind a symlink do not re-trigger OCR.
   `--full-reindex` covers it.
 
-### A run died partway — start over?
+### A run died partway, do I start over?
 
 - No. One transaction per batch, so everything committed before the failure is
-  durable. Re-run the same command; already-indexed files are skipped.
+  durable. Re-run the same command. Already-indexed files are skipped.
 
 ### Indexing pegs every core but throughput is poor
 
 - **Cause:** each worker holds its own Tesseract engine, and the OpenMP threads
   inside Tesseract would oversubscribe on top of that.
 - **Fix:** `OMP_THREAD_LIMIT=1` is set from `main` before any thread spawns. If
-  you export it yourself to something else, that value wins — unset it.
+  you export it yourself to something else, that value wins, so unset it.
 
 ### ObjectCache "LEAK" warnings printed at the end of a successful run
 
@@ -153,8 +153,8 @@ below are read off that output.
 
 ### `--fuzzy` does not find an obvious typo
 
-- **Cause:** usually the word is too short. The budget scales with length —
-  under 4 characters nothing is widened at all, because at that size every
+- **Cause:** usually the word is too short. The budget scales with length.
+  Under 4 characters nothing is widened at all, because at that size every
   word is one edit from every other word. Failing that, the correction is
   further away than the budget allows, or the word never made it into the
   index in any spelling.
@@ -183,7 +183,7 @@ below are read off that output.
 ### A prefix search (`term*`) returns nothing
 
 - **Cause:** a trailing `*` is the FTS5 prefix operator and is deliberately
-  passed through unquoted; the rest of the token must be alphanumeric or the
+  passed through unquoted. The rest of the token must be alphanumeric or the
   whole token gets quoted and the `*` is dropped by the tokenizer.
 - **Fix:** use `invoi*`, not `inv-oi*`.
 
@@ -200,7 +200,7 @@ below are read off that output.
 
 - **Cause:** empty result set. The exit code should be 1 with `--open`, and the
   message goes to stderr.
-- **Fix:** if the exit code is 0, that is a bug — `cli` must exit non-zero when
+- **Fix:** if the exit code is 0, that is a bug. `cli` must exit non-zero when
   `--open` is set and results are empty.
 
 ### Search feels slow in a loop
@@ -215,9 +215,9 @@ below are read off that output.
 - **Cause:** the client is reading past the end of a block, or a directive was
   malformed and the client did not expect a reply.
 - **Fix:** every non-blank input line gets exactly one block terminated by one
-  blank line — including errors, which report to stderr and still emit an empty
-  block. Read until a blank line; do not count lines. Note that a query cannot
-  start with `:` — that prefix is reserved for directives.
+  blank line, including errors, which report to stderr and still emit an empty
+  block. Read until a blank line instead of counting lines. Note that a query cannot
+  start with `:`, because that prefix is reserved for directives.
 
 ---
 
@@ -239,8 +239,8 @@ below are read off that output.
 ### Build fails on a missing C toolchain
 
 - **Cause:** the `bundled` feature of `rusqlite` compiles SQLite from source.
-- **Fix:** install a C compiler — build-essential, Xcode command line tools, or
-  MSVC Build Tools ("Desktop development with C++").
+- **Fix:** install a C compiler (build-essential, Xcode command line tools, or
+  MSVC Build Tools with "Desktop development with C++").
 
 ---
 

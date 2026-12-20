@@ -1,4 +1,4 @@
-//! Incremental indexing driven by filesystem events — the engine behind
+//! Incremental indexing driven by filesystem events, the engine behind
 //! `lq watch`.
 //!
 //! Three things shape this module:
@@ -8,11 +8,11 @@
 //!     decides *which* files to hand over and nothing else about how they are
 //!     read.
 //!   * **Debounce is not optional.** Saving one file in an editor produces a
-//!     create, several writes and a rename; a sync client produces more. Events
+//!     create, several writes and a rename. A sync client produces more. Events
 //!     accumulate into a set until the directory has been quiet for the
 //!     debounce interval, so six events over one file cost one OCR.
 //!   * **A move is not a delete plus a create.** The text is already in the
-//!     index; re-reading the image to learn what we know is the one avoidable
+//!     index. Re-reading the image to learn what we know is the one avoidable
 //!     cost a watcher can have. See [`plan`].
 //!
 //! Foreground only. There is no daemon, no service install and no autostart:
@@ -34,14 +34,14 @@ use crate::models::IndexStats;
 /// Longest a batch may keep growing before it is flushed anyway.
 ///
 /// The debounce is a quiet-period timer, so a directory that never falls quiet
-/// — an unpacking archive, an initial cloud sync — would postpone indexing
+/// (an unpacking archive, an initial cloud sync) would postpone indexing
 /// forever. At the cap the batch flushes and the next one starts.
 const MAX_BATCH: Duration = Duration::from_secs(60);
 
 /// Something the loop did, for the CLI to print. Returning these instead of
 /// printing keeps the watcher usable from a test.
 pub enum Event {
-    /// The watcher is armed; from here on changes are seen.
+    /// The watcher is armed. From here on changes are seen.
     Ready(PathBuf),
     /// A file moved and kept its text: no OCR, one `UPDATE`.
     Renamed { from: String, to: String },
@@ -56,8 +56,8 @@ pub enum Event {
 #[derive(Debug, thiserror::Error)]
 pub enum WatchError {
     #[error(
-        "the index {db} is inside the watched directory {root}; \
-         indexing would trigger the watcher, which would index again. \
+        "the index {db} is inside the watched directory {root}, \
+         and indexing would trigger the watcher, which would index again. \
          Pass --db pointing outside {root}."
     )]
     IndexInsideRoot { db: PathBuf, root: PathBuf },
@@ -70,7 +70,7 @@ pub enum WatchError {
 /// Worker default for watch mode: half the cores, never zero.
 ///
 /// A watcher runs *while* the user works in the directory it watches. Batch
-/// indexing owns the machine for a known stretch and should use all of it; a
+/// indexing owns the machine for a known stretch and should use all of it. A
 /// watcher that does the same makes saving a screenshot feel like a stall.
 pub fn default_workers() -> usize {
     std::thread::available_parallelism()
@@ -81,7 +81,7 @@ pub fn default_workers() -> usize {
 
 /// Watch `root` and keep `db_path` current until the process is killed.
 ///
-/// Returns only if the watcher's channel closes; everything else is reported
+/// Returns only if the watcher's channel closes. Everything else is reported
 /// through `report` and the loop continues, because a watcher that exits on the
 /// first unreadable file is a watcher nobody leaves running.
 pub fn run(
@@ -103,7 +103,7 @@ pub fn run(
 
     let (tx, rx) = mpsc::channel();
     let mut watcher = notify::recommended_watcher(move |res| {
-        // A closed receiver means the loop is gone; nothing to do about it.
+        // A closed receiver means the loop is gone. Nothing to do about it.
         let _ = tx.send(res);
     })?;
     watcher.watch(&root, notify::RecursiveMode::Recursive)?;
@@ -117,7 +117,7 @@ pub fn run(
         collect(first, &mut touched, report);
 
         // Quiet-period debounce: every new event restarts the timer, so a
-        // burst is one batch no matter how long the burst runs — up to
+        // burst is one batch no matter how long the burst runs, up to
         // `MAX_BATCH`, which exists so a burst that never ends still indexes.
         let started = Instant::now();
         let closed = loop {
@@ -145,7 +145,7 @@ pub fn run(
 /// Fold one watcher message into the pending set.
 ///
 /// Extension filtering happens here, before anything is stat'd or opened, and
-/// against [`indexer::is_supported`] — the same list the directory walk uses,
+/// against [`indexer::is_supported`], the same list the directory walk uses,
 /// so no format can be indexable but unwatchable.
 fn collect(
     res: notify::Result<notify::Event>,
@@ -191,15 +191,15 @@ pub(crate) struct Plan {
 /// window puts both halves in front of us at once.
 ///
 /// The comparison is exact float equality on purpose. The two mtimes describe
-/// the same inode and are the same number; if a filesystem ever disagrees the
-/// pair is simply not recognised, and the file is re-OCR'd — slower, never
+/// the same inode and are the same number. If a filesystem ever disagrees the
+/// pair is simply not recognised, and the file is re-OCR'd. That is slower but never
 /// wrong.
 pub(crate) fn plan(conn: &Connection, touched: &HashSet<PathBuf>) -> Result<Plan, DbError> {
     let (changed, gone): (Vec<PathBuf>, Vec<PathBuf>) =
         touched.iter().cloned().partition(|p| p.exists());
 
     // Files the index has never seen are the only rename destinations worth
-    // considering; anything already indexed is handled by the mtime check.
+    // considering. Anything already indexed is handled by the mtime check.
     let mut arrivals: HashMap<usize, f64> = HashMap::new();
     for (i, path) in changed.iter().enumerate() {
         let key = path.to_string_lossy();
@@ -267,7 +267,7 @@ fn apply(
             report(Event::Deleted(n));
         }
     }
-    // The indexer opens its own connection; holding a second one across an OCR
+    // The indexer opens its own connection. Holding a second one across an OCR
     // batch would keep a reader open on the WAL for no reason.
     drop(conn);
 
@@ -282,7 +282,7 @@ fn apply(
 
 /// `true` when the index file would sit inside the watched tree.
 ///
-/// Every write to the database — and to its `-wal` and `-shm` siblings — is a
+/// Every write to the database, and to its `-wal` and `-shm` siblings, is a
 /// filesystem event. Inside the watched tree that event arrives back at this
 /// loop, which is a feedback loop even though the extension filter would drop
 /// it today: the guard is against the design, not against one filename.
@@ -435,7 +435,7 @@ mod tests {
         let sub = dir.0.join("sub");
         std::fs::create_dir(&sub).unwrap();
         assert!(index_inside(&dir.0, &dir.0.join("index.db")));
-        // A subdirectory is still the watched tree — the walk is recursive.
+        // A subdirectory is still the watched tree, since the walk is recursive.
         assert!(index_inside(&dir.0, &sub.join("index.db")));
         assert!(!index_inside(
             &dir.0,

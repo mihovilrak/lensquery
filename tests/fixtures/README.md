@@ -20,17 +20,17 @@ recovered text moved.
 | Fixture | Exercises |
 | --- | --- |
 | `hello_world.png` | The sanity case. One line, high contrast. If this fails, nothing else is worth reading. |
-| `croatian_text.png` | Diacritics end-to-end: rendering → OCR → UTF-8 → FTS5 tokenizing → terminal output. |
+| `croatian_text.png` | Diacritics end-to-end: rendering, OCR, UTF-8, FTS5 tokenizing, terminal output. |
 | `invoice.png` | Document structure: headings, a right-aligned numeric column, a total. Digits and letters sharing a line. |
 | `ui_panel.png` | Light text on dark chrome at UI sizes, including a monospaced field. The shape of the real corpus, and the one that most often OCRs badly. |
 | `low_contrast_scan.png` | Grey on off-white with seeded paper grain and a slight blur. The fixture that notices if the `--min-conf` default starts eating real text. |
-| `rotated_page.png` | Four degrees off square — enough to break naive line-finding, well inside what Tesseract's deskew handles. |
+| `rotated_page.png` | Four degrees off square. Enough to break naive line-finding, well inside what Tesseract's deskew handles. |
 | `two_column.png` | Two columns with a rule between them. Reading order across columns is where page-segmentation choices show up. |
 
 ## Asserted phrases
 
-Recovered with the shipping configuration — `eng+hrv`, psm 11, upscale 1200,
-`--min-conf 40` — and the `tessdata_fast` models.
+Recovered with the shipping configuration (`eng+hrv`, psm 11, upscale 1200,
+`--min-conf 40`) and the `tessdata_fast` models.
 
 | Fixture | Must appear in the recovered text |
 | --- | --- |
@@ -60,7 +60,7 @@ Two things worth knowing before you edit the table:
 - **Assert real words, not glyph runs.** `croatian_text.png` originally asserted
   the cluster `čćžšđ`. Tesseract scores candidates against a language model, so
   a nonsense run of accented letters comes back below the confidence floor and
-  is dropped — the fixture failed for a reason that had nothing to do with
+  is dropped, because the fixture failed for a reason that had nothing to do with
   diacritic handling. It now uses one real Croatian word per accented letter.
 - **Every phrase in this table was observed, not predicted.** Run
   `cargo run --release --example recall -- tests/fixtures --dump` to see the full
