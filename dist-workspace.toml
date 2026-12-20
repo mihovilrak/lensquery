@@ -3,7 +3,7 @@ members = ["cargo:."]
 
 # Config for 'dist' (cargo-dist). Regenerate CI after editing this file:
 #   dist init --yes   (or: dist generate)
-# The release workflow is checked in and must stay in sync — CI fails if it
+# The release workflow is checked in and must stay in sync. CI fails if it
 # drifts. See docs/packaging.md for the whole release procedure.
 [dist]
 # The preferred dist version to use in CI (Cargo.toml SemVer syntax)
@@ -14,7 +14,7 @@ ci = "github"
 #
 installers = ["shell", "powershell", "homebrew"]
 # Homebrew tap the formula is pushed to. The tap repo was created by hand,
-# once; the release job pushes with the `HOMEBREW_TAP_TOKEN` secret and fails
+# once. The release job pushes with the `HOMEBREW_TAP_TOKEN` secret and fails
 # the whole release if that token is missing or expired.
 tap = "mihovilrak/homebrew-tap"
 formula = "lensquery"
@@ -41,3 +41,10 @@ install-updater = false
 # one channel where `install` leaves you with a working OCR setup.
 [dist.dependencies.homebrew]
 tesseract = { stage = ["run"] }
+
+# dist 0.32 picks `macos-14` for Apple Silicon, and GitHub has retired that
+# image: the v0.1.1 release run had its aarch64-apple-darwin job cancelled with
+# "The configuration 'macos-14-arm64-us-default' is not supported", which
+# skipped every publish step after it. Pin to an image GitHub still serves.
+[dist.github-custom-runners]
+aarch64-apple-darwin = "macos-15"
