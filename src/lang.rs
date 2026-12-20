@@ -200,7 +200,7 @@ pub fn shadowed_by_install(install: &Path) -> Vec<String> {
     if install != user || user_dir_is_active() {
         return Vec::new();
     }
-    let Some(current) = crate::tess::tessdata_path() else {
+    let Some(current) = crate::tess::active_tessdata() else {
         return Vec::new();
     };
     let mut codes: Vec<String> = codes_in(&current).collect();

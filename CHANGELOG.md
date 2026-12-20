@@ -11,6 +11,20 @@ Breaking changes get their own entry here and a note in the release body. The
 one thing treated as stable even pre-1.0 is the result line shape
 (`[<score>\t]<path>[\t<snippet>]`), because scripts depend on it.
 
+## [Unreleased]
+
+### Fixed
+
+- `lq doctor`, `lq lang list` and `lq lang path` now find language data
+  installed by the distro package (for example
+  `/usr/share/tesseract-ocr/5/tessdata` on Debian). Before, they reported
+  `tesseract_langs: <none>` even though OCR worked.
+- `lq lang add` on such a machine now copies the system packs into the
+  per-user directory it installs into, so `eng` and the others stay available
+  next to the new language.
+- `lq doctor` exits 2 when libtesseract cannot be loaded, as the exit code
+  table already said. It used to exit 0.
+
 ## [0.1.1] - 2026-12-20
 
 First release with prebuilt binaries, the install scripts, and a Homebrew tap.

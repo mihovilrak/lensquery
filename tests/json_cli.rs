@@ -244,7 +244,7 @@ fn doctor_json_is_one_object_and_reports_the_index() {
     let db = seeded_db(&dir);
     let out = run(&db, &["doctor", "--json"]);
 
-    assert!(out.status.success());
+    assert_doctor_exit(&out);
     let lines = stdout_lines(&out);
     assert_eq!(lines.len(), 1, "one object: {lines:?}");
     let line = &lines[0];
@@ -258,7 +258,7 @@ fn doctor_json_reports_a_database_that_is_not_there() {
     let dir = TempDir::new("doctor-missing");
     let out = run(&dir.join("nope.db"), &["doctor", "--json"]);
 
-    assert!(out.status.success());
+    assert_doctor_exit(&out);
     let lines = stdout_lines(&out);
     assert_eq!(lines.len(), 1, "one object: {lines:?}");
     assert!(
@@ -267,4 +267,32 @@ fn doctor_json_reports_a_database_that_is_not_there() {
         lines[0]
     );
     assert!(lines[0].contains("\"stats\":null"), "{}", lines[0]);
+}
+
+/// `doctor` exits 2 when libtesseract is missing and 0 otherwise. Which one
+/// applies depends on the machine running the tests, so read it off the report.
+fn assert_doctor_exit(out: &Output) {
+    let report = String::from_utf8_lossy(&out.stdout);
+    let expected = if report.contains("\"libtesseract\":null") {
+        Some(2)
+    } else {
+        Some(0)
+    };
+    assert_eq!(out.status.code(), expected, "{report}");
+}
+
+#[test]
+fn doctor_exits_2_when_libtesseract_cannot_be_loaded() {
+    let dir = TempDir::new("doctor-nolib");
+    let out = Command::new(env!("CARGO_BIN_EXE_lq"))
+        .args(["doctor", "--json", "--db"])
+        .arg(dir.join("nope.db"))
+        .env("LENSQUERY_TESSERACT_LIB", dir.join("no-such-libtesseract"))
+        .output()
+        .expect("run lq");
+
+    assert_eq!(out.status.code(), Some(2));
+    let lines = stdout_lines(&out);
+    assert_eq!(lines.len(), 1, "the report still comes out: {lines:?}");
+    assert!(lines[0].contains("\"libtesseract\":null"), "{}", lines[0]);
 }

@@ -459,6 +459,8 @@ pub fn init_process_env();
 pub fn available() -> bool;
 pub fn library_path() -> Option<&'static Path>;
 pub fn tessdata_path() -> Option<PathBuf>;
+pub fn active_tessdata() -> Option<PathBuf>;
+pub fn system_tessdata_dirs() -> Vec<PathBuf>;
 pub fn available_langs() -> Vec<String>;
 pub fn shutdown();
 pub fn recognize(data: &[u8], width: i32, height: i32, lang: &str,
@@ -523,6 +525,19 @@ container.
 not exist** ("you configured this and it does not exist" is the diagnosis, and
 hiding it would leave `doctor` silent about the actual cause), otherwise the
 existence-checked `tessdata` directory beside the loaded library.
+
+`active_tessdata()` is the directory Tesseract itself will read: `tessdata_path()`
+if that gives an answer, otherwise the default compiled into the library. Distro
+packages put their language data there (`/usr/share/tesseract-ocr/5/tessdata` on
+Debian), so without it `doctor` and `lang list` report no languages on a machine
+where OCR works. The default is read out of the library file itself, so no
+engine has to be started to find it. Windows builds have no compiled
+path and look beside the exe, so this returns `tessdata_path()` there.
+`available_langs()` lists this directory.
+
+`system_tessdata_dirs()` returns every directory Tesseract could fall back to
+(beside the library, the compiled default), so `lq lang add` can say which
+packs it copied when it switches to the per-user directory.
 
 ---
 
@@ -943,9 +958,14 @@ either the `status` block or `db_status: not_initialized`. The facts are
 gathered once by a private `doctor()` and handed to one of two renderers, so
 the text and `--json` forms cannot describe different machines.
 
-`tessdata_install_dir` is where `lq lang add` would write. That is the same directory
-as `tessdata_path` when that one is writable, otherwise the per-user fallback,
-or `<none>` when neither can be determined.
+`tessdata_path` is `tess::active_tessdata()`, so it can be a read-only system
+directory. `tessdata_install_dir` is where `lq lang add` would write. That is the
+same directory as `tessdata_path` when that one is writable, otherwise the
+per-user fallback, or `<none>` when neither can be determined.
+
+`doctor` exits 2 when libtesseract cannot be loaded, after printing the full
+report and the install hints. Scripts and CI can test the exit code instead of
+parsing `libtesseract: <none>`.
 
 `lq lang path` prints `tessdata_dir`, `install_dir`, `user_dir` in that order,
 same `key: value` contract.

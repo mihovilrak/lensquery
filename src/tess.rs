@@ -619,10 +619,116 @@ pub fn tessdata_path() -> Option<PathBuf> {
     beside.exists().then_some(beside)
 }
 
-/// Language packs available in the resolved tessdata directory, sorted. Derived
+/// The directory Tesseract actually reads packs from.
+///
+/// That is [`tessdata_path`] when it resolves. Otherwise Tesseract falls back
+/// to the default compiled into the library, which is where every Linux
+/// distribution and Homebrew put their packs. Without this second step `doctor`
+/// reported no languages on a machine where OCR works, and `lq lang add` hid
+/// the system packs without carrying them across.
+///
+/// This is only for describing and copying from that directory. Writing into it
+/// is a different question that [`crate::lang::install_dir`] answers, because
+/// the compiled default belongs to the package manager.
+pub fn active_tessdata() -> Option<PathBuf> {
+    tessdata_path().or_else(compiled_tessdata)
+}
+
+/// Directories where the Tesseract install itself keeps packs: beside the
+/// loaded library and the compiled default, each only if it exists.
+///
+/// `lq lang list` uses this to name packs that the LensQuery directory hides
+/// once it is active.
+pub fn system_tessdata_dirs() -> Vec<PathBuf> {
+    let beside = library_path()
+        .and_then(Path::parent)
+        .map(|p| p.join("tessdata"))
+        .filter(|p| p.is_dir());
+    let mut out: Vec<PathBuf> = beside.into_iter().collect();
+    if let Some(compiled) = compiled_tessdata() {
+        if !out.contains(&compiled) {
+            out.push(compiled);
+        }
+    }
+    out
+}
+
+/// The tessdata directory baked into the loaded library at build time, when it
+/// can be read back out and exists.
+///
+/// Tesseract stores it as one NUL-terminated string ending in `/tessdata/`
+/// (from its `TESSDATA_PREFIX` build define), and has no API that returns it.
+/// Reading the library file is the only way to learn it without initialising
+/// an engine. Windows builds look beside the executable instead, which
+/// [`tessdata_path`] already covers.
+fn compiled_tessdata() -> Option<PathBuf> {
+    static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+    DIR.get_or_init(|| {
+        if cfg!(windows) {
+            return None;
+        }
+        let file = library_file(library_path()?)?;
+        let bytes = std::fs::read(file).ok()?;
+        embedded_tessdata(&bytes).into_iter().find(|d| d.is_dir())
+    })
+    .clone()
+}
+
+/// The file behind a loaded library path.
+///
+/// A bare filename was resolved by the platform loader, so the only record of
+/// where it came from is the process's own memory map. That record exists on
+/// Linux. Elsewhere a bare name only loads in unusual setups, and giving up
+/// there costs a diagnostic, not OCR.
+fn library_file(loaded: &Path) -> Option<PathBuf> {
+    if loaded.is_absolute() {
+        return Some(loaded.to_path_buf());
+    }
+    let maps = std::fs::read_to_string("/proc/self/maps").ok()?;
+    maps.lines()
+        .filter_map(|line| line.split_whitespace().nth(5))
+        .map(PathBuf::from)
+        .find(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("libtesseract"))
+        })
+}
+
+/// Every absolute path ending in `/tessdata/` that is stored as a whole C
+/// string in `bytes`, in file order, without the trailing slash.
+///
+/// Requiring a NUL on both sides is what tells the compiled default apart from
+/// error messages that merely mention a tessdata directory.
+fn embedded_tessdata(bytes: &[u8]) -> Vec<PathBuf> {
+    const NEEDLE: &[u8] = b"/tessdata/\0";
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(pos) = bytes[from..]
+        .windows(NEEDLE.len())
+        .position(|w| w == NEEDLE)
+    {
+        let hit = from + pos;
+        let end = hit + NEEDLE.len() - 1;
+        from = end + 1;
+        let start = bytes[..hit]
+            .iter()
+            .rposition(|&b| b == 0)
+            .map_or(0, |i| i + 1);
+        let Ok(text) = std::str::from_utf8(&bytes[start..end]) else {
+            continue;
+        };
+        if text.starts_with('/') && !text.chars().any(char::is_control) {
+            out.push(Path::new(text).components().collect());
+        }
+    }
+    out
+}
+
+/// Language packs available in the directory Tesseract reads, sorted. Derived
 /// from `*.traineddata` filenames (matches how `tesseract --list-langs` reports).
 pub fn available_langs() -> Vec<String> {
-    let Some(dir) = tessdata_path() else {
+    let Some(dir) = active_tessdata() else {
         return Vec::new();
     };
     let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -862,6 +968,30 @@ unsafe fn recognize_filtered(l: &TessLib, api: *mut c_void, min_conf: f32) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_compiled_tessdata_default_is_read_from_its_own_c_string() {
+        // Shaped like the Debian library: a message that mentions tessdata
+        // ahead of the real default, and the default padded by NULs.
+        let mut bytes = b"\0Please set your \"tessdata\" directory.\0".to_vec();
+        bytes.extend_from_slice(b"located in /tessdata/\0\0\0");
+        bytes.extend_from_slice(b"/usr/share/tesseract-ocr/5/tessdata/\0");
+        bytes.extend_from_slice(b"/usr/local/share//tessdata/\0tail");
+        assert_eq!(
+            embedded_tessdata(&bytes),
+            vec![
+                PathBuf::from("/usr/share/tesseract-ocr/5/tessdata"),
+                PathBuf::from("/usr/local/share/tessdata"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_library_without_a_compiled_default_yields_nothing() {
+        assert!(embedded_tessdata(b"").is_empty());
+        assert!(embedded_tessdata(b"/tessdata/").is_empty());
+        assert!(embedded_tessdata(b"\0relative/tessdata/\0").is_empty());
+    }
 
     #[test]
     fn the_env_override_replaces_the_search_rather_than_extending_it() {

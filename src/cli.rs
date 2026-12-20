@@ -688,7 +688,7 @@ fn cmd_lang(args: LangArgs, offline: bool) -> anyhow::Result<ExitCode> {
 }
 
 fn lang_list() -> anyhow::Result<ExitCode> {
-    let Some(dir) = tess::tessdata_path() else {
+    let Some(dir) = tess::active_tessdata() else {
         eprintln!(
             "error: no tessdata directory found. Install Tesseract, or set \
              TESSDATA_PREFIX. `lq doctor` shows every path that was tried."
@@ -730,16 +730,10 @@ fn lang_list() -> anyhow::Result<ExitCode> {
 
 /// Directories holding packs that the active directory is hiding.
 fn shadowed_dirs(active: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    if let Some(beside) = tess::library_path()
-        .and_then(|p| p.parent())
-        .map(|p| p.join("tessdata"))
-    {
-        if beside != active && beside.is_dir() {
-            out.push(beside);
-        }
-    }
-    out
+    tess::system_tessdata_dirs()
+        .into_iter()
+        .filter(|d| d != active)
+        .collect()
 }
 
 fn lang_available(filter: Option<&str>) -> anyhow::Result<ExitCode> {
@@ -810,7 +804,7 @@ fn lang_add(codes: &[String], offline: bool) -> anyhow::Result<ExitCode> {
     // would cost before writing anything, and carry those packs across after
     // the first pack actually lands.
     let shadowed = lang::shadowed_by_install(&dir);
-    let shadowed_from = tess::tessdata_path();
+    let shadowed_from = tess::active_tessdata();
     let mut adopted = false;
 
     let offline = lang::is_offline(offline);
@@ -831,7 +825,7 @@ fn lang_add(codes: &[String], offline: bool) -> anyhow::Result<ExitCode> {
                         return Ok(ExitCode::from(EXIT_ENV));
                     }
                     eprintln!(
-                        "note: {} is not writable, so packs live in {} from now on.",
+                        "note: LensQuery does not install into {}, so packs live in {} from now on.",
                         from.display(),
                         dir.display()
                     );
@@ -900,7 +894,7 @@ fn lang_remove(codes: &[String], yes: bool) -> anyhow::Result<ExitCode> {
 }
 
 fn lang_path() -> anyhow::Result<ExitCode> {
-    match tess::tessdata_path() {
+    match tess::active_tessdata() {
         Some(p) => println!("tessdata_dir: {}", p.display()),
         None => println!("tessdata_dir: <none>"),
     }
@@ -1357,6 +1351,11 @@ fn cmd_doctor(
     } else {
         print_doctor(&facts);
     }
+    // A missing libtesseract is the one finding that stops `lq` from working,
+    // so scripts and install checks need to see it without parsing the report.
+    if facts.libtesseract.is_none() {
+        return Ok(ExitCode::from(EXIT_ENV));
+    }
     Ok(ExitCode::SUCCESS)
 }
 
@@ -1475,7 +1474,7 @@ fn doctor(cfg: &config::Config, db_path: Option<PathBuf>) -> anyhow::Result<Json
             })
             .collect(),
         hints,
-        tessdata_path: tess::tessdata_path().map(|p| p.display().to_string()),
+        tessdata_path: tess::active_tessdata().map(|p| p.display().to_string()),
         tessdata_install_dir: lang::install_dir().ok().map(|p| p.display().to_string()),
         tesseract_langs: tess::available_langs(),
         engine_default: cfg.engine.clone(),

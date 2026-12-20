@@ -1,4 +1,5 @@
-//! `lq doctor --install` must never run a package manager without consent.
+//! `lq doctor --install` must never run a package manager without consent,
+//! and `lq doctor` must fail when libtesseract is missing.
 
 use std::process::{Command, Output, Stdio};
 
@@ -41,6 +42,8 @@ fn yes_requires_install() {
 fn doctor_hints_mention_install_when_the_library_is_missing() {
     let out = lq(&["doctor"]);
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success());
+    // The report still prints in full, and the exit code says it found a
+    // problem, so an install check can rely on `lq doctor` alone.
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
     assert!(stdout.contains("lq doctor --install"), "{stdout}");
 }
