@@ -118,8 +118,12 @@ failed jobs.
 
 The package is `MihovilRak.LensQuery`, matching the publisher folder photorg
 already uses in [`microsoft/winget-pkgs`](https://github.com/microsoft/winget-pkgs).
-Version 0.1.1 was submitted by hand with [Komac](https://github.com/russellbanks/Komac)
-as microsoft/winget-pkgs#512243. Microsoft reviews new packages manually.
+The first submission was made by hand with [Komac](https://github.com/russellbanks/Komac)
+as microsoft/winget-pkgs#512243. It went in as 0.1.1 and was moved to 0.1.2
+while still in review. Microsoft reviews new packages manually. The review
+asked for `MinimumOSVersion: 10.0.10240.0` (Windows 10 RTM) rather than
+Komac's `10.0.0.0`, and for real `ReleaseNotes` instead of a pointer to the
+release page, so set both on any manifest written by hand.
 
 The manifest installs the Windows zip as a portable package that puts `lq`
 and `lensquery` on the PATH, and it declares `UB-Mannheim.TesseractOCR` as a
