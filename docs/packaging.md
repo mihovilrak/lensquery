@@ -94,25 +94,19 @@ is nothing to maintain.
 
 ### Homebrew
 
-The formula is **generated as a release artifact but not published
-automatically**. Publishing needs a tap that does not exist yet, and
-`publish-jobs = ["homebrew"]` fails the entire release when the tap or its
-token is missing — a broken release for a channel nobody has asked for yet is a
-bad trade.
-
-To turn it on, once:
-
-1. Create a public repo `mihovilrak/homebrew-tap`.
-2. Create a fine-grained PAT with `contents: write` on that repo and add it to
-   this repo's secrets as `HOMEBREW_TAP_TOKEN`.
-3. In `dist-workspace.toml`, add `publish-jobs = ["homebrew"]` to the `[dist]`
-   table.
-4. `dist generate`, commit both files.
-
-From then on each tag pushes an updated formula and
-`brew install mihovilrak/tap/lensquery` works. The formula already carries
+Published automatically on every tag to
+[`mihovilrak/homebrew-tap`](https://github.com/mihovilrak/homebrew-tap), so
+`brew install mihovilrak/tap/lensquery` works. The formula carries
 `depends_on "tesseract"`, which makes Homebrew the only channel where one
 install command leaves you with working OCR.
+
+The `publish-homebrew-formula` job pushes to the tap with the
+`HOMEBREW_TAP_TOKEN` repository secret: a fine-grained PAT with
+`contents: write` on the tap repo only. **The GitHub Release is not published
+unless that job succeeds**, so an expired token blocks the whole release, not
+just Homebrew. When a release run stops at that job, renew the token
+(`gh secret set HOMEBREW_TAP_TOKEN -R mihovilrak/lensquery`) and re-run the
+failed jobs.
 
 ### winget
 

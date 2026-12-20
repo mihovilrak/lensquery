@@ -366,9 +366,9 @@ pub fn install_hint() -> &'static str {
     }
 }
 
-/// The package-manager command `lq doctor --install` would run here, or `None`
-/// when no supported package manager is on `PATH`.
-pub fn install_command() -> Option<Vec<String>> {
+/// The package-manager commands `lq doctor --install` would run here, in order,
+/// or `None` when no supported package manager is on `PATH`.
+pub fn install_command() -> Option<Vec<Vec<String>>> {
     install_command_for(
         std::env::consts::OS,
         &|tool| dir_on_path(tool).is_some(),
@@ -382,12 +382,12 @@ fn install_command_for(
     os: &str,
     on_path: &dyn Fn(&str) -> bool,
     root: bool,
-) -> Option<Vec<String>> {
-    let argv: &[&str] = match os {
-        "macos" if on_path("brew") => &["brew", "install", "tesseract"],
+) -> Option<Vec<Vec<String>>> {
+    let steps: &[&[&str]] = match os {
+        "macos" if on_path("brew") => &[&["brew", "install", "tesseract"]],
         // winget is an app-execution alias that `Path::exists` cannot always
         // see, so it is offered unconditionally; a failed spawn is reported.
-        "windows" => &[
+        "windows" => &[&[
             "winget",
             "install",
             "--id",
@@ -395,30 +395,52 @@ fn install_command_for(
             "--exact",
             "--accept-package-agreements",
             "--accept-source-agreements",
-        ],
+        ]],
         "macos" => return None,
-        _ if on_path("apt-get") => &["apt-get", "install", "-y", "tesseract-ocr"],
-        _ if on_path("dnf") => &["dnf", "install", "-y", "tesseract"],
-        _ if on_path("pacman") => &[
+        // apt is the one manager here that does not refresh its own package
+        // lists: on a fresh container or cloud image they are empty and
+        // `install` fails with "Unable to locate package". dnf, zypper and apk
+        // fetch metadata themselves; pacman's equivalent (`-Sy`) is a partial
+        // upgrade and is not ours to trigger.
+        _ if on_path("apt-get") => &[
+            &["apt-get", "update"],
+            &["apt-get", "install", "-y", "tesseract-ocr"],
+        ],
+        _ if on_path("dnf") => &[&["dnf", "install", "-y", "tesseract"]],
+        _ if on_path("pacman") => &[&[
             "pacman",
             "-S",
             "--needed",
             "--noconfirm",
             "tesseract",
             "tesseract-data-eng",
-        ],
-        _ if on_path("zypper") => &["zypper", "--non-interactive", "install", "tesseract-ocr"],
-        _ if on_path("apk") => &["apk", "add", "tesseract-ocr"],
+        ]],
+        _ if on_path("zypper") => &[&["zypper", "--non-interactive", "install", "tesseract-ocr"]],
+        _ if on_path("apk") => &[&["apk", "add", "tesseract-ocr"]],
         _ => return None,
     };
     let sudo = !matches!(os, "macos" | "windows") && !root && on_path("sudo");
     Some(
-        sudo.then_some("sudo")
-            .into_iter()
-            .chain(argv.iter().copied())
-            .map(str::to_string)
+        steps
+            .iter()
+            .map(|argv| {
+                sudo.then_some("sudo")
+                    .into_iter()
+                    .chain(argv.iter().copied())
+                    .map(str::to_string)
+                    .collect()
+            })
             .collect(),
     )
+}
+
+/// How [`install_command`]'s steps read to a person: one shell line.
+pub fn shell_line(steps: &[Vec<String>]) -> String {
+    steps
+        .iter()
+        .map(|argv| argv.join(" "))
+        .collect::<Vec<_>>()
+        .join(" && ")
 }
 
 #[cfg(unix)]
@@ -896,7 +918,7 @@ mod tests {
     }
 
     fn install_argv(os: &str, tools: &[&str], root: bool) -> Option<String> {
-        install_command_for(os, &|t| tools.contains(&t), root).map(|v| v.join(" "))
+        install_command_for(os, &|t| tools.contains(&t), root).map(|v| shell_line(&v))
     }
 
     #[test]
@@ -911,7 +933,7 @@ mod tests {
             .starts_with("winget install --id UB-Mannheim.TesseractOCR"));
         assert_eq!(
             install_argv("linux", &["apt-get", "sudo"], false).as_deref(),
-            Some("sudo apt-get install -y tesseract-ocr")
+            Some("sudo apt-get update && sudo apt-get install -y tesseract-ocr")
         );
         assert_eq!(
             install_argv("linux", &["dnf"], false).as_deref(),
@@ -924,7 +946,7 @@ mod tests {
     fn install_command_skips_sudo_when_already_root() {
         assert_eq!(
             install_argv("linux", &["apt-get", "sudo"], true).as_deref(),
-            Some("apt-get install -y tesseract-ocr")
+            Some("apt-get update && apt-get install -y tesseract-ocr")
         );
         assert_eq!(
             install_argv("macos", &["brew", "sudo"], false).as_deref(),

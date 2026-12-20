@@ -1367,7 +1367,7 @@ fn cmd_doctor_install(yes: bool) -> anyhow::Result<ExitCode> {
         println!("libtesseract: {} (already installed)", p.display());
         return Ok(ExitCode::SUCCESS);
     }
-    let Some(argv) = tess::install_command() else {
+    let Some(steps) = tess::install_command() else {
         eprintln!(
             "error: no supported package manager found on PATH. Install Tesseract \
              yourself: {}",
@@ -1375,7 +1375,7 @@ fn cmd_doctor_install(yes: bool) -> anyhow::Result<ExitCode> {
         );
         return Ok(ExitCode::from(EXIT_ENV));
     };
-    let shown = argv.join(" ");
+    let shown = tess::shell_line(&steps);
     if !yes {
         if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
             eprintln!("error: would run `{shown}`; pass --yes to run it without a prompt");
@@ -1390,23 +1390,26 @@ fn cmd_doctor_install(yes: bool) -> anyhow::Result<ExitCode> {
             return Ok(ExitCode::SUCCESS);
         }
     }
-    eprintln!("running: {shown}");
-    match std::process::Command::new(&argv[0])
-        .args(&argv[1..])
-        .status()
-    {
-        Ok(status) if status.success() => {}
-        Ok(status) => {
-            eprintln!("error: `{shown}` failed ({status})");
-            return Ok(ExitCode::from(EXIT_ENV));
-        }
-        Err(e) => {
-            eprintln!(
-                "error: could not run `{}`: {e}. {}",
-                argv[0],
-                tess::install_hint()
-            );
-            return Ok(ExitCode::from(EXIT_ENV));
+    for argv in &steps {
+        let step = argv.join(" ");
+        eprintln!("running: {step}");
+        match std::process::Command::new(&argv[0])
+            .args(&argv[1..])
+            .status()
+        {
+            Ok(status) if status.success() => {}
+            Ok(status) => {
+                eprintln!("error: `{step}` failed ({status})");
+                return Ok(ExitCode::from(EXIT_ENV));
+            }
+            Err(e) => {
+                eprintln!(
+                    "error: could not run `{}`: {e}. {}",
+                    argv[0],
+                    tess::install_hint()
+                );
+                return Ok(ExitCode::from(EXIT_ENV));
+            }
         }
     }
     // This process cached its failed library search, so ask a fresh one.
@@ -1441,10 +1444,10 @@ fn doctor(cfg: &config::Config, db_path: Option<PathBuf>) -> anyhow::Result<Json
     let mut hints = Vec::new();
     if !tess::available() {
         hints.push(tess::install_hint().to_string());
-        if let Some(argv) = tess::install_command() {
+        if let Some(steps) = tess::install_command() {
             hints.push(format!(
                 "`lq doctor --install` would run: {}",
-                argv.join(" ")
+                tess::shell_line(&steps)
             ));
         }
         hints.push(format!(

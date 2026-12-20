@@ -11,6 +11,20 @@ Breaking changes get their own entry here and a note in the release body. The
 one thing treated as stable even pre-1.0 is the result line shape
 (`[<score>\t]<path>[\t<snippet>]`), because scripts depend on it.
 
+## [0.1.1] - 2026-12-20
+
+First release with prebuilt binaries, the install scripts, and a Homebrew tap.
+
+### Fixed
+
+- `lq doctor --install` on Debian and Ubuntu now runs `apt-get update` before
+  `apt-get install`. On a fresh container or cloud image the package lists are
+  empty, and the install failed with "Unable to locate package tesseract-ocr".
+
+### Changed
+
+- New logo.
+
 ## [0.1.0] - 2026-08-20
 
 First public release. Offline OCR indexing and full-text search over a
@@ -142,4 +156,5 @@ directory of images, in one binary.
   word, `--substring` reaches it and `--fuzzy` does not.
 - No GUI.
 
+[0.1.1]: https://github.com/mihovilrak/lensquery/releases/tag/v0.1.1
 [0.1.0]: https://github.com/mihovilrak/lensquery/releases/tag/v0.1.0
