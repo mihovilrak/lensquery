@@ -86,12 +86,12 @@ fn assert_backend_conformance(engine: &dyn Engine) {
             "eng+hrv",
             &[
                 "Dobar dan",
-                "izvjestaja",
-                "Casa",
-                "zuto",
-                "cevapi",
-                "dak",
-                "suma",
+                "izvještaja",
+                "Čaša",
+                "žuto",
+                "ćevapi",
+                "đak",
+                "šuma",
             ],
         );
     }
