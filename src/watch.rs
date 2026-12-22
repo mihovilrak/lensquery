@@ -496,7 +496,10 @@ mod tests {
         }
 
         fn file(&self, name: &str) -> PathBuf {
-            let path = self.0.join(name);
+            // Rebuilt from its parts so a `/` in `name` becomes the native
+            // separator, as in every path the directory walk produces. The
+            // index compares paths as text, so on Windows a mixed one is lost.
+            let path: PathBuf = self.0.join(name).components().collect();
             std::fs::write(&path, b"not really an image").unwrap();
             path
         }
