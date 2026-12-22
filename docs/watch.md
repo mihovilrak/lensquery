@@ -52,6 +52,14 @@ A move within the watched tree is detected by pairing the vanished path with
 the appeared one inside a single debounce window, matching on mtime. It costs
 one `UPDATE` and no OCR, because the text is already indexed and did not change.
 
+Folders work the same way. Renaming one moves every indexed image below it,
+moving one in indexes its contents, and moving one out drops them. When two
+files share an mtime, the longest matching path ending decides. If that is
+still ambiguous, nothing is paired and the files are OCRed again.
+
+If the watched directory itself cannot be read, for example because its drive
+was unplugged, a warning is printed and the index is left alone.
+
 A file that vanishes without a partner is deleted from the index. A file that
 vanishes and was never indexed is nothing at all.
 

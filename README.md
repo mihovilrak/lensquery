@@ -138,6 +138,7 @@ lq index ~/Pictures --failed-log failed.txt
 | --- | --- | --- |
 | `--db` | `~/.lensquery/index.db` | Database file location |
 | `--full-reindex` | off | Re-OCR every file even if its mtime is unchanged |
+| `--prune-empty` | off | Remove the indexed images of a directory that no longer contains any. Without it they are kept, in case a drive is not mounted |
 | `--dry-run` | off | Print the counts and an estimated time, then exit without writing |
 | `--lang` | `eng` | Tesseract language string |
 | `--workers` | 0 (auto) | Parallel OCR workers. 0 picks the pool size for you |

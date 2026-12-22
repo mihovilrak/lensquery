@@ -20,11 +20,13 @@
 //! supervisor the machine already has (see `docs/watch.md`).
 
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use notify::Watcher as _;
+use notify::event::{ModifyKind, RemoveKind};
+use notify::{EventKind, Watcher as _};
 use rusqlite::Connection;
 
 use crate::db::{self, DbError};
@@ -134,7 +136,7 @@ pub fn run(
         };
 
         if !touched.is_empty() {
-            apply(&touched, db_path, index_opts, report)?;
+            apply(&root, &touched, db_path, index_opts, report)?;
         }
         if closed {
             return Ok(());
@@ -147,6 +149,10 @@ pub fn run(
 /// Extension filtering happens here, before anything is stat'd or opened, and
 /// against [`indexer::is_supported`], the same list the directory walk uses,
 /// so no format can be indexable but unwatchable.
+///
+/// Events that can be about a folder are the exception. Moving a folder is
+/// reported for the folder alone, never for the images in it, so those paths are
+/// kept for [`expand`] to look at.
 fn collect(
     res: notify::Result<notify::Event>,
     touched: &mut HashSet<PathBuf>,
@@ -162,14 +168,96 @@ fn collect(
     // Reads are not changes. Writes announce themselves as Modify/Create on
     // every backend, so dropping the whole Access family costs nothing and
     // keeps a directory someone is browsing from waking the indexer.
-    if matches!(event.kind, notify::EventKind::Access(_)) {
+    if matches!(event.kind, EventKind::Access(_)) {
         return;
     }
+    // Deleting a tree reports every file in it as well, so the folder's own
+    // removal adds nothing. It must not be read as "everything below is gone"
+    // either: that is also what ejecting a drive whose mount point is cleaned
+    // up looks like, and there no file was deleted.
+    if event.kind == EventKind::Remove(RemoveKind::Folder) {
+        return;
+    }
+    let may_be_folder = !matches!(
+        event.kind,
+        EventKind::Modify(ModifyKind::Any | ModifyKind::Data(_) | ModifyKind::Metadata(_))
+    );
     for path in event.paths {
-        if indexer::is_supported(&path) {
+        if may_be_folder || indexer::is_supported(&path) {
             touched.insert(path);
         }
     }
+}
+
+/// What is at a path right now.
+enum OnDisk {
+    File,
+    Folder,
+    Gone,
+    /// It cannot be determined (permission denied, an I/O error), or it is a
+    /// link to a folder, which the directory walk does not follow either.
+    Unknown,
+}
+
+fn on_disk(path: &Path) -> OnDisk {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    match std::fs::metadata(path) {
+        Ok(meta) if !meta.is_dir() => OnDisk::File,
+        Ok(_) => match std::fs::symlink_metadata(path) {
+            Ok(meta) if meta.is_dir() => OnDisk::Folder,
+            _ => OnDisk::Unknown,
+        },
+        Err(e) if matches!(e.kind(), NotFound | NotADirectory) => OnDisk::Gone,
+        Err(_) => OnDisk::Unknown,
+    }
+}
+
+/// Replace folders in a batch by the images they stand for.
+///
+/// A folder that is there contributes the images in it. One that is gone
+/// contributes the images the index remembers in it, which is the only record
+/// of what it held. After this, a moved folder looks to [`plan`] like all of its
+/// images having moved.
+fn expand(
+    conn: &Connection,
+    root: &Path,
+    touched: &HashSet<PathBuf>,
+) -> Result<HashSet<PathBuf>, DbError> {
+    let mut out = HashSet::new();
+    for path in touched {
+        // Events about the root itself say nothing about any one image, and
+        // walking it would turn each of them into a full index run.
+        if path == root {
+            continue;
+        }
+        let stored = || db::paths_under(conn, &path.to_string_lossy());
+        match on_disk(path) {
+            OnDisk::File => {
+                if indexer::is_supported(path) {
+                    out.insert(path.clone());
+                }
+            }
+            OnDisk::Folder => {
+                let walked = indexer::walk(path);
+                // Same caution as pruning: an empty folder may be a mount point
+                // and an unreadable one says nothing about its contents.
+                if !walked.files.is_empty() {
+                    out.extend(stored()?.into_iter().map(PathBuf::from).filter(|p| {
+                        !walked.is_unreadable(p) && matches!(on_disk(p), OnDisk::Gone)
+                    }));
+                }
+                out.extend(walked.files.into_iter().map(|(p, _)| p));
+            }
+            OnDisk::Gone => {
+                out.extend(stored()?.into_iter().map(PathBuf::from));
+                if indexer::is_supported(path) {
+                    out.insert(path.clone());
+                }
+            }
+            OnDisk::Unknown => {}
+        }
+    }
+    Ok(out)
 }
 
 /// What a debounced batch turned out to mean.
@@ -190,53 +278,57 @@ pub(crate) struct Plan {
 /// one paired event, two halves, or a delete and a create, because the debounce
 /// window puts both halves in front of us at once.
 ///
+/// One batch can hold a whole folder, and files unpacked or copied together
+/// often share an mtime, so mtime alone may not identify a file. See
+/// [`pair_moves`].
+///
 /// The comparison is exact float equality on purpose. The two mtimes describe
 /// the same inode and are the same number. If a filesystem ever disagrees the
 /// pair is simply not recognised, and the file is re-OCR'd. That is slower but never
 /// wrong.
 pub(crate) fn plan(conn: &Connection, touched: &HashSet<PathBuf>) -> Result<Plan, DbError> {
-    let (changed, gone): (Vec<PathBuf>, Vec<PathBuf>) =
-        touched.iter().cloned().partition(|p| p.exists());
+    let mut changed = Vec::new();
+    let mut gone = Vec::new();
+    for path in touched {
+        match on_disk(path) {
+            OnDisk::File => changed.push(path.clone()),
+            OnDisk::Gone => gone.push(path),
+            OnDisk::Folder | OnDisk::Unknown => {}
+        }
+    }
 
     // Files the index has never seen are the only rename destinations worth
     // considering. Anything already indexed is handled by the mtime check.
-    let mut arrivals: HashMap<usize, f64> = HashMap::new();
-    for (i, path) in changed.iter().enumerate() {
-        let key = path.to_string_lossy();
-        if db::get_file_mtime(conn, &key)?.is_none() {
+    let mut arrivals: Vec<(&Path, f64)> = Vec::new();
+    for path in &changed {
+        if db::get_file_mtime(conn, &path.to_string_lossy())?.is_none() {
             if let Some(mtime) = disk_mtime(path) {
-                arrivals.insert(i, mtime);
+                arrivals.push((path, mtime));
             }
         }
     }
-
-    let mut renames = Vec::new();
-    let mut deletes = Vec::new();
-    let mut claimed: HashSet<usize> = HashSet::new();
-    for path in &gone {
-        let key = path.to_string_lossy().into_owned();
-        let Some(stored) = db::get_file_mtime(conn, &key)? else {
-            continue; // Never indexed, now absent: nothing to do.
-        };
-        let matched = arrivals
-            .iter()
-            .find(|(i, mtime)| !claimed.contains(i) && **mtime == stored)
-            .map(|(i, _)| *i);
-        match matched {
-            Some(i) => {
-                claimed.insert(i);
-                renames.push((key, changed[i].to_string_lossy().into_owned()));
-            }
-            None => deletes.push(key),
+    let mut departures: Vec<(&Path, f64)> = Vec::new();
+    for path in gone {
+        // Never indexed, now absent: nothing to do.
+        if let Some(stored) = db::get_file_mtime(conn, &path.to_string_lossy())? {
+            departures.push((path, stored));
         }
     }
 
-    let changed = changed
-        .into_iter()
-        .enumerate()
-        .filter(|(i, _)| !claimed.contains(i))
-        .map(|(_, p)| p)
+    let moves = pair_moves(&departures, &arrivals);
+    let key = |path: &Path| path.to_string_lossy().into_owned();
+    let deletes = departures
+        .iter()
+        .filter(|(from, _)| !moves.contains_key(from))
+        .map(|(from, _)| key(from))
         .collect();
+    let renames = moves
+        .iter()
+        .map(|(from, to)| (key(from), key(to)))
+        .collect();
+    let claimed: HashSet<PathBuf> = moves.values().map(|to| to.to_path_buf()).collect();
+
+    changed.retain(|path| !claimed.contains(path));
     Ok(Plan {
         renames,
         deletes,
@@ -244,15 +336,83 @@ pub(crate) fn plan(conn: &Connection, touched: &HashSet<PathBuf>) -> Result<Plan
     })
 }
 
+/// Match vanished files to appeared ones, `old -> new`.
+///
+/// Both sides carry their mtime. Files that share one are told apart by how much
+/// of the end of the path survived: moving `a/2024/1.png` to `b/2024/1.png`
+/// keeps `2024/1.png`. The longest shared ending is tried first, and a pair only
+/// counts when it is the only candidate on both sides. Guessing would attach one
+/// image's text to another, and nothing would ever correct it because the
+/// mtime matches. An unmatched file just gets read again.
+fn pair_moves<'a>(
+    departures: &[(&'a Path, f64)],
+    arrivals: &[(&'a Path, f64)],
+) -> HashMap<&'a Path, &'a Path> {
+    /// Files by mtime and the last `n` parts of their path.
+    type Groups<'a> = HashMap<(u64, Vec<&'a OsStr>), Vec<&'a Path>>;
+    fn group<'a>(files: &[(&'a Path, f64)], n: usize) -> Groups<'a> {
+        let mut groups = Groups::new();
+        for (path, mtime) in files {
+            let ending = path.iter().rev().take(n).collect();
+            groups
+                .entry((mtime.to_bits(), ending))
+                .or_default()
+                .push(path);
+        }
+        groups
+    }
+
+    let mut moves = HashMap::new();
+    if departures.is_empty() || arrivals.is_empty() {
+        return moves;
+    }
+    let mut left = departures.to_vec();
+    let mut right = arrivals.to_vec();
+    let deepest = |files: &[(&Path, f64)]| files.iter().map(|(p, _)| p.iter().count()).max();
+    let longest = deepest(&left).min(deepest(&right)).unwrap_or(0);
+    for n in (0..=longest).rev() {
+        // With no name in common, the mtime has to be unique in the whole batch
+        // and not just among the leftovers. The last two unmatched files of an
+        // unpacked archive are not a pair because everything else matched.
+        let (old, new) = if n == 0 {
+            (group(departures, 0), group(arrivals, 0))
+        } else {
+            (group(&left, n), group(&right, n))
+        };
+        for (ending, from) in old {
+            if let ([from], Some([to])) = (from.as_slice(), new.get(&ending).map(Vec::as_slice)) {
+                moves.entry(*from).or_insert(*to);
+            }
+        }
+        let taken: HashSet<&Path> = moves.values().copied().collect();
+        left.retain(|(path, _)| !moves.contains_key(path));
+        right.retain(|(path, _)| !taken.contains(path));
+        if left.is_empty() || right.is_empty() {
+            break;
+        }
+    }
+    moves
+}
+
 /// Execute one batch: moves first, then deletes, then OCR.
 fn apply(
+    root: &Path,
     touched: &HashSet<PathBuf>,
     db_path: &Path,
     index_opts: &indexer::IndexOptions,
     report: &dyn Fn(Event),
 ) -> Result<(), WatchError> {
+    // With the root gone every file in it looks deleted. A share that dropped
+    // out must not empty the index.
+    if let Err(e) = std::fs::read_dir(root) {
+        report(Event::Warning(format!(
+            "cannot read {}, leaving the index as it is: {e}",
+            root.display()
+        )));
+        return Ok(());
+    }
     let conn = db::connect(db_path)?;
-    let plan = plan(&conn, touched)?;
+    let plan = plan(&conn, &expand(&conn, root, touched)?)?;
     for (from, to) in &plan.renames {
         if db::rename_file(&conn, from, to)? {
             report(Event::Renamed {
@@ -386,6 +546,130 @@ mod tests {
         assert!(db::get_file_mtime(&conn, &new.to_string_lossy())
             .unwrap()
             .is_some());
+    }
+
+    fn plan_batch(conn: &Connection, root: &Path, paths: &[&Path]) -> Plan {
+        plan(conn, &expand(conn, root, &touched(paths)).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn renaming_a_folder_moves_every_image_below_it() {
+        let dir = TempDir::new("dir-move");
+        let conn = db::connect(Path::new(":memory:")).unwrap();
+        let (old, new) = (dir.0.join("old"), dir.0.join("new"));
+        std::fs::create_dir_all(old.join("sub")).unwrap();
+        // One mtime for all of them, as after unpacking an archive.
+        let when = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        for name in ["old/1.png", "old/2.png", "old/sub/1.png"] {
+            let path = dir.file(name);
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(when)
+                .unwrap();
+            seed(&conn, &path);
+        }
+        std::fs::rename(&old, &new).unwrap();
+
+        let plan = plan_batch(&conn, &dir.0, &[&old, &new]);
+        assert!(plan.deletes.is_empty() && plan.changed.is_empty());
+        assert_eq!(plan.renames.len(), 3);
+        for (from, to) in &plan.renames {
+            let from = Path::new(from).strip_prefix(&old).unwrap();
+            assert_eq!(from, Path::new(to).strip_prefix(&new).unwrap());
+        }
+    }
+
+    #[test]
+    fn a_folder_moved_in_is_work_and_one_moved_out_is_deleted() {
+        let dir = TempDir::new("dir-in-out");
+        let conn = db::connect(Path::new(":memory:")).unwrap();
+        let (arrived, left) = (dir.0.join("arrived"), dir.0.join("left"));
+        std::fs::create_dir(&arrived).unwrap();
+        let fresh = dir.file("arrived/a.png");
+        dir.file("arrived/notes.txt");
+        std::fs::create_dir(&left).unwrap();
+        let gone = dir.file("left/b.png");
+        seed(&conn, &gone);
+        db::upsert_file(&conn, &gone.to_string_lossy(), 1.0, NOW, "t", None).unwrap();
+        std::fs::remove_dir_all(&left).unwrap();
+
+        let plan = plan_batch(&conn, &dir.0, &[&arrived, &left]);
+        assert_eq!(plan.changed, [fresh]);
+        assert_eq!(plan.deletes, [gone.to_string_lossy()]);
+        assert!(plan.renames.is_empty());
+    }
+
+    #[test]
+    fn an_emptied_folder_that_still_exists_keeps_its_rows() {
+        let dir = TempDir::new("dir-empty");
+        let conn = db::connect(Path::new(":memory:")).unwrap();
+        let mount = dir.0.join("mount");
+        std::fs::create_dir(&mount).unwrap();
+        let photo = dir.file("mount/a.png");
+        seed(&conn, &photo);
+        std::fs::remove_file(&photo).unwrap();
+
+        let plan = plan_batch(&conn, &dir.0, &[&mount]);
+        assert!(plan.deletes.is_empty());
+    }
+
+    #[test]
+    fn an_ambiguous_move_is_never_guessed() {
+        let p = Path::new;
+        let (a, b, c, d) = (p("/r/a.png"), p("/r/b.png"), p("/r/c.png"), p("/r/d.png"));
+        assert!(pair_moves(&[(a, 1.0), (b, 1.0)], &[(c, 1.0), (d, 1.0)]).is_empty());
+        // `a` is recognised by name. That does not make `b` and `d` a pair.
+        let moved = p("/r/new/a.png");
+        let moves = pair_moves(&[(a, 1.0), (b, 1.0)], &[(moved, 1.0), (d, 1.0)]);
+        assert_eq!(moves, HashMap::from([(a, moved)]));
+    }
+
+    #[test]
+    fn a_root_that_disappears_does_not_empty_the_index() {
+        let dir = TempDir::new("root-gone");
+        let elsewhere = TempDir::new("root-gone-db");
+        let db_path = elsewhere.0.join("index.db");
+        let photo = dir.file("a.png");
+        let conn = db::connect(&db_path).unwrap();
+        seed(&conn, &photo);
+        std::fs::remove_dir_all(&dir.0).unwrap();
+
+        let warnings = std::cell::Cell::new(0);
+        apply(
+            &dir.0,
+            &touched(&[&photo]),
+            &db_path,
+            &indexer::IndexOptions::default(),
+            &|ev| match ev {
+                Event::Warning(_) => warnings.set(warnings.get() + 1),
+                _ => panic!("only a warning expected"),
+            },
+        )
+        .unwrap();
+        assert_eq!(warnings.get(), 1);
+        assert!(db::get_file_mtime(&conn, &photo.to_string_lossy())
+            .unwrap()
+            .is_some());
+    }
+
+    #[test]
+    fn a_folder_event_is_kept_unless_it_is_a_removal() {
+        let folder = Path::new("/r/holiday");
+        let quiet = |_: Event| panic!("no report expected");
+        let kept = |kind| {
+            let mut set = HashSet::new();
+            let event = notify::Event::new(kind).add_path(folder.to_path_buf());
+            collect(Ok(event), &mut set, &quiet);
+            !set.is_empty()
+        };
+        use notify::event::{CreateKind, RenameMode};
+        assert!(kept(EventKind::Create(CreateKind::Folder)));
+        assert!(kept(EventKind::Modify(ModifyKind::Name(RenameMode::From))));
+        // Windows reports a folder moved out of the tree without saying what it was.
+        assert!(kept(EventKind::Remove(RemoveKind::Any)));
+        assert!(!kept(EventKind::Remove(RemoveKind::Folder)));
     }
 
     #[test]

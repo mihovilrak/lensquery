@@ -264,8 +264,13 @@ user did not ask for and cannot skip.
 **Every user-supplied search string goes through this before reaching `MATCH`.
 No bypassing.**
 
-- Balanced double quotes are treated as an intentional phrase query and passed
-  through unchanged.
+- Balanced double quotes are treated as intentional phrases and kept, including
+  a `*` directly after the closing quote. Words outside the quotes are sanitized
+  like any other.
+- `AND`, `OR` and `NOT` are quoted, so they are searched for as words and never
+  act as operators.
+- If nothing searchable is left, the result is `""`, an empty phrase that
+  matches nothing. An empty string would be a syntax error.
 - An unbalanced quote would crash the FTS5 parser, so quotes are stripped and
   the input is sanitized like any other.
 - FTS5 barewords allow only alphanumerics. Every other token is wrapped in
@@ -416,6 +421,9 @@ the primary text. `thorough_trigger_words` is inert unless `thorough` is set.
 | `MAX_WIDTH` | 2400 | downscale above this |
 | `DEFAULT_THOROUGH_TRIGGER_WORDS` | 3 | 5 scored identically on every paired image at +26.7% wall time vs 3's +12.1%; 1 was indistinguishable from thorough-off |
 
+An image is not upscaled if either side would then exceed `i16::MAX`, which is
+Tesseract's own limit. The EXIF orientation is applied before anything else.
+
 The decoder is given explicit `image::Limits` (max dimension and max
 allocation). `ImageReader` defaults to *no* limits, so a corrupt or hostile
 header can otherwise ask for an unbounded allocation.
@@ -557,6 +565,7 @@ pub struct IndexOptions<'a> {
     pub engine: &'a dyn ocr::Engine,
     pub failed_log: Option<&'a Path>,
     pub progress: Option<&'a (dyn Fn(Progress) + Sync)>,
+    pub prune_empty: bool,        // default false
 }
 
 pub fn index_directory(root: &Path, db_path: &Path, opts: &IndexOptions)
@@ -591,6 +600,11 @@ the run did. Construct from `Default` and override what matters.
   mtime is safe, because a file changed mid-run simply re-indexes next run.
 - One transaction per batch, so an interrupted run is resumable rather than
   lost.
+- **Only a file known to be gone is pruned.** Rows below a folder that could not
+  be read are kept, with a warning. If the walk finds no images at all, every
+  row is kept unless `prune_empty` is set, because an unmounted drive looks
+  exactly like that. An empty mount point *below* `root` cannot be told apart
+  from an emptied folder, so its rows are pruned.
 - `failed_log` is truncated at start, so it describes *this* run. Each line is
   `path\treason`. Without it a run over tens of thousands of images reports
   failures as a bare count, which is not actionable.
@@ -695,6 +709,9 @@ pub enum WatchError { IndexInsideRoot { db, root }, Db(DbError), Notify(notify::
 - **A move is a rename, not an OCR job.** A vanished path and an appeared one
   in the same batch are paired by mtime and become one `UPDATE`. A vanished
   path with no partner is a delete. One that was never indexed is nothing.
+  Folders are expanded to the images below them first. Ambiguous pairs are
+  never guessed.
+- **An unreadable `root` deletes nothing.** The batch is dropped with a warning.
 - **`run` refuses to start when the index is inside `root`**. Every DB write
   (and every `-wal`/`-shm` write) is an event that would arrive back at the
   loop. The extension filter would drop it today. The guard is against the
@@ -862,7 +879,8 @@ else in `lq` opens a socket, and `serve` speaks stdin/stdout, not TCP.
 ### Commands
 
 ```
-lq index <DIRECTORY> [--db PATH] [--full-reindex] [--lang STR] [--workers N]
+lq index <DIRECTORY> [--db PATH] [--full-reindex] [--prune-empty]
+                     [--lang STR] [--workers N]
                      [--engine auto|tesseract] [--min-conf 0-100]
                      [--thorough | --no-thorough] [--thorough-trigger-words N]
                      [--failed-log PATH] [-v]

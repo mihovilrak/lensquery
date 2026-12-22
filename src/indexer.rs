@@ -64,6 +64,10 @@ type ProgressFn<'a> = &'a (dyn Fn(Progress) + Sync);
 pub struct IndexOptions<'a> {
     /// Re-OCR every file even when the stored `mtime` still matches.
     pub full_reindex: bool,
+    /// Delete the rows under a root that contains no images at all. Off by
+    /// default because an unplugged drive leaves exactly that behind: an empty
+    /// mount point that reads without error.
+    pub prune_empty: bool,
     /// Backend language string, handed straight to the OCR engine.
     pub lang: &'a str,
     /// Worker threads. `0` means `available_parallelism()`.
@@ -91,6 +95,7 @@ impl Default for IndexOptions<'_> {
     fn default() -> Self {
         Self {
             full_reindex: false,
+            prune_empty: false,
             lang: "eng",
             workers: 0,
             min_conf: 0.0,
@@ -119,12 +124,19 @@ pub fn index_directory(
     let root = resolve_root(root);
     let mut conn = db::connect(db_path)?;
 
-    let all_paths = discover(&root);
+    let walked = walk(&root);
 
     let existing_mtimes = load_existing_mtimes(&conn)?;
-    let deleted = prune_stale(&conn, &root, &all_paths, &existing_mtimes)?;
+    let deleted = prune_stale(&conn, &root, &walked, &existing_mtimes, opts.prune_empty)?;
 
-    index_known_files(&mut conn, all_paths, &existing_mtimes, deleted, start, opts)
+    index_known_files(
+        &mut conn,
+        walked.files,
+        &existing_mtimes,
+        deleted,
+        start,
+        opts,
+    )
 }
 
 /// What [`index_directory`] would do, reported without doing any of it.
@@ -228,12 +240,9 @@ pub fn dry_run(root: &Path, db_path: &Path) -> Result<DryRun, DbError> {
         HashMap::new()
     };
 
-    let all_paths = discover(&root);
-    let present: HashSet<&str> = all_paths.iter().filter_map(|(p, _)| p.to_str()).collect();
-    let stale = existing_mtimes
-        .keys()
-        .filter(|path| !present.contains(path.as_str()) && Path::new(path).starts_with(&root))
-        .count() as u64;
+    let walked = walk(&root);
+    let stale = stale_rows(&root, &walked, &existing_mtimes, false).len() as u64;
+    let all_paths = walked.files;
 
     let mut plan = DryRun {
         to_process: 0,
@@ -534,9 +543,11 @@ fn run_pool(
 ///
 /// The OCR pipeline is documented never to panic, and a panic crossing an FFI
 /// boundary from a backend itself would be undefined behaviour this cannot help
-/// with. What it does catch is everything on our side of the boundary -
-/// an allocation failure or an arithmetic edge in a decoder, on one file out of
-/// tens of thousands. Without this, that kills the worker thread and, at 20k
+/// with. What it does catch is a panic on our side of the boundary - an
+/// arithmetic or indexing edge in a decoder, on one file out of tens of
+/// thousands. It does not catch a failed allocation, which aborts the process
+/// without unwinding, so image sizes have to be bounded before anything is
+/// allocated for them (see `ocr::resize_target`). Without this, that kills the worker thread and, at 20k
 /// images, several hours of committed-but-unfinished work. A caught panic is
 /// just another failed image.
 ///
@@ -661,25 +672,91 @@ fn load_existing_mtimes(conn: &Connection) -> Result<HashMap<String, f64>, DbErr
 }
 
 /// Delete rows **under `root`** whose files no longer exist on disk. Return the
-/// count. Rows outside `root` are never touched, so indexes spanning multiple
-/// directories survive re-indexing one of them. That is what the
-/// `Path::starts_with` guard below is for.
+/// count. See [`stale_rows`] for which rows qualify.
 fn prune_stale(
     conn: &Connection,
     root: &Path,
-    discovered: &[(PathBuf, f64)],
+    walked: &Walk,
     existing_mtimes: &HashMap<String, f64>,
+    prune_empty: bool,
 ) -> Result<u64, DbError> {
-    let present: HashSet<&str> = discovered.iter().filter_map(|(p, _)| p.to_str()).collect();
-    let stale: Vec<String> = existing_mtimes
-        .keys()
-        .filter(|path| !present.contains(path.as_str()) && Path::new(path).starts_with(root))
-        .cloned()
-        .collect();
+    let stale = stale_rows(root, walked, existing_mtimes, prune_empty);
     if stale.is_empty() {
         return Ok(0);
     }
     db::delete_files(conn, &stale)
+}
+
+/// Folder warnings printed per run before the rest become one summary line.
+const MAX_FOLDER_WARNINGS: usize = 5;
+
+/// The stored paths under `root` whose files are gone. Says on stderr when rows
+/// are being kept because the walk could not tell.
+///
+/// Rows outside `root` never qualify, so indexes spanning multiple directories
+/// survive re-indexing one of them. Neither do rows below a folder the walk
+/// could not read, nor (without `prune_empty`) any row when the walk found no
+/// images at all. "I did not see it" is only evidence of deletion if looking
+/// worked, and being wrong costs the user the whole OCR run again.
+///
+/// An empty mount point *below* `root` is not detected. It is
+/// indistinguishable from a folder somebody emptied.
+fn stale_rows(
+    root: &Path,
+    walked: &Walk,
+    existing_mtimes: &HashMap<String, f64>,
+    prune_empty: bool,
+) -> Vec<String> {
+    // Lossy on both sides, because lossy is what the database stores. Comparing
+    // with `to_str` would call every non-UTF-8 name deleted.
+    let present: HashSet<_> = walked
+        .files
+        .iter()
+        .map(|(p, _)| p.to_string_lossy())
+        .collect();
+    let stale: Vec<String> = existing_mtimes
+        .keys()
+        .filter(|path| !present.contains(path.as_str()) && Path::new(path).starts_with(root))
+        .filter(|path| !walked.is_unreadable(Path::new(path)))
+        .cloned()
+        .collect();
+
+    for dir in walked.unreadable.iter().take(MAX_FOLDER_WARNINGS) {
+        eprintln!(
+            "warning: could not read {}, keeping what is already indexed there",
+            dir.display()
+        );
+    }
+    if let Some(more @ 1..) = walked.unreadable.len().checked_sub(MAX_FOLDER_WARNINGS) {
+        eprintln!("warning: and {more} more unreadable folders");
+    }
+    if walked.files.is_empty() && !stale.is_empty() && !prune_empty {
+        eprintln!(
+            "warning: no images found under {}, keeping {} already indexed. \
+             If they were deleted on purpose, run again with --prune-empty",
+            root.display(),
+            stale.len()
+        );
+        return Vec::new();
+    }
+    stale
+}
+
+/// What [`walk`] found, and where it could not look.
+pub(crate) struct Walk {
+    /// Supported images with their mtimes, as [`discover`] returns them.
+    pub(crate) files: Vec<(PathBuf, f64)>,
+    /// Folders (or single entries) whose contents are unknown.
+    unreadable: Vec<PathBuf>,
+}
+
+impl Walk {
+    /// True if `path`, spelled as stored, is at or below something unreadable.
+    pub(crate) fn is_unreadable(&self, path: &Path) -> bool {
+        self.unreadable
+            .iter()
+            .any(|dir| path.starts_with(dir.to_string_lossy().as_ref()))
+    }
 }
 
 /// Recursively collect supported image files under `root`, each paired with its
@@ -689,7 +766,8 @@ fn prune_stale(
 /// into, avoiding cycles). Anything else with a supported extension is kept.
 /// A walk over a real photo corpus hits permission errors and half-deleted
 /// entries, so unreadable directories are skipped and an entry whose metadata
-/// cannot be read is dropped, rather than failing the whole run.
+/// cannot be read is dropped, rather than failing the whole run. Indexing uses
+/// the underlying walk directly, because pruning has to know what was skipped.
 ///
 /// **The mtime must come from `DirEntry::metadata()`, not a separate
 /// `fs::metadata()` call.** The directory entry already carries it. Asking the
@@ -703,26 +781,59 @@ fn prune_stale(
 /// indexer would index*. A profiler that picked files by its own rule would
 /// answer a question about a different corpus.
 pub fn discover(root: &Path) -> Vec<(PathBuf, f64)> {
-    let mut out = Vec::new();
+    walk(root).files
+}
+
+/// [`discover`], also reporting the places it could not look.
+///
+/// Something that vanished mid-walk is not unreadable, it is gone. The root is
+/// the exception: the caller believed it existed, so its absence says more
+/// about a mount than about the images.
+pub(crate) fn walk(root: &Path) -> Walk {
+    let gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+    let mut out = Walk {
+        files: Vec::new(),
+        unreadable: Vec::new(),
+    };
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
         let entries = match std::fs::read_dir(&dir) {
             Ok(e) => e,
-            Err(_) => continue,
+            Err(e) => {
+                if dir == root || !gone(&e) {
+                    out.unreadable.push(dir);
+                }
+                continue;
+            }
         };
-        for entry in entries.flatten() {
-            let file_type = match entry.file_type() {
-                Ok(t) => t,
-                Err(_) => continue,
+        let mut listing_failed = false;
+        for entry in entries {
+            let Ok(entry) = entry else {
+                listing_failed = true;
+                continue;
             };
             let path = entry.path();
+            let file_type = match entry.file_type() {
+                Ok(t) => t,
+                Err(e) => {
+                    if !gone(&e) {
+                        out.unreadable.push(path);
+                    }
+                    continue;
+                }
+            };
             if file_type.is_dir() {
                 stack.push(path);
             } else if is_supported(&path) {
-                if let Some(modified) = entry.metadata().ok().and_then(|m| m.modified().ok()) {
-                    out.push((path, unix_seconds(modified)));
+                match entry.metadata().and_then(|m| m.modified()) {
+                    Ok(modified) => out.files.push((path, unix_seconds(modified))),
+                    Err(e) if gone(&e) => {}
+                    Err(_) => out.unreadable.push(path),
                 }
             }
+        }
+        if listing_failed {
+            out.unreadable.push(dir);
         }
     }
     out
@@ -1047,9 +1158,13 @@ mod tests {
         existing.insert(under.to_string_lossy().into_owned(), 1.0);
         existing.insert(outside.to_string_lossy().into_owned(), 2.0);
 
-        // Nothing discovered under root, so the under-root row is stale, the
-        // outside row is left alone.
-        let deleted = prune_stale(&c, &root, &[], &existing).unwrap();
+        // The under-root row was not discovered, so it is stale. The outside
+        // row is left alone.
+        let walked = Walk {
+            files: vec![(root.join("still-here.png"), 3.0)],
+            unreadable: Vec::new(),
+        };
+        let deleted = prune_stale(&c, &root, &walked, &existing, false).unwrap();
         assert_eq!(deleted, 1);
         let count: i64 = c
             .query_row("SELECT COUNT(*) FROM files", [], |r| r.get(0))
@@ -1059,6 +1174,72 @@ mod tests {
             db::get_file_mtime(&c, &outside.to_string_lossy()).unwrap(),
             Some(2.0)
         );
+    }
+
+    #[test]
+    fn rows_below_an_unreadable_folder_are_not_stale() {
+        let root = Path::new("root");
+        let locked = root.join("locked");
+        let key = |p: PathBuf| p.to_string_lossy().into_owned();
+        let existing = HashMap::from([
+            (key(locked.join("a.png")), 1.0),
+            (key(root.join("locked-not").join("b.png")), 1.0),
+        ]);
+        let walked = Walk {
+            files: vec![(root.join("c.png"), 1.0)],
+            unreadable: vec![locked],
+        };
+        assert_eq!(
+            stale_rows(root, &walked, &existing, false),
+            [key(root.join("locked-not").join("b.png"))]
+        );
+    }
+
+    #[test]
+    fn a_root_without_images_is_only_pruned_on_request() {
+        let dir = tmpdir("prune-empty");
+        let db_path = tmpdir("prune-empty-db").join("index.db");
+        let root = resolve_root(&dir);
+        let gone = root.join("gone.png").to_string_lossy().into_owned();
+        let c = db::connect(&db_path).unwrap();
+        db::upsert_file(&c, &gone, 1.0, "t", "a", None).unwrap();
+
+        assert_eq!(dry_run(&dir, &db_path).unwrap().stale, 0);
+        let opts = IndexOptions::default();
+        assert_eq!(index_directory(&dir, &db_path, &opts).unwrap().deleted, 0);
+        assert_eq!(db::get_file_mtime(&c, &gone).unwrap(), Some(1.0));
+
+        let opts = IndexOptions {
+            prune_empty: true,
+            ..opts
+        };
+        assert_eq!(index_directory(&dir, &db_path, &opts).unwrap().deleted, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(db_path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_missing_root_is_unreadable_rather_than_empty() {
+        let root = tmpdir("missing-root").join("nope");
+        let walked = walk(&root);
+        assert!(walked.files.is_empty());
+        assert!(walked.is_unreadable(&root.join("a.png")));
+        let _ = std::fs::remove_dir_all(root.parent().unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_non_utf8_name_is_not_mistaken_for_a_deleted_file() {
+        use std::os::unix::ffi::OsStrExt as _;
+
+        let root = Path::new("/root");
+        let path = root.join(std::ffi::OsStr::from_bytes(b"caf\xe9.png"));
+        let existing = HashMap::from([(path.to_string_lossy().into_owned(), 1.0)]);
+        let walked = Walk {
+            files: vec![(path, 1.0)],
+            unreadable: Vec::new(),
+        };
+        assert!(stale_rows(root, &walked, &existing, false).is_empty());
     }
 
     #[test]

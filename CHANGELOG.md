@@ -11,6 +11,35 @@ Breaking changes get their own entry here and a note in the release body. The
 one thing treated as stable even pre-1.0 is the result line shape
 (`[<score>\t]<path>[\t<snippet>]`), because scripts depend on it.
 
+## [Unreleased]
+
+### Added
+
+- `lq index --prune-empty`, which removes the indexed rows of a directory that
+  no longer contains any images. See the pruning fix below.
+
+### Changed
+
+- Uppercase `AND`, `OR` and `NOT` in a search are now ordinary words, not FTS5
+  operators.
+
+### Fixed
+
+- **Windows: `--open` no longer goes through `cmd`.** A filename containing `&`
+  could have been read as a second command. It now calls `ShellExecuteW`.
+- `lq index` no longer drops indexed images because a folder could not be read
+  or because the whole directory looks empty, as an unmounted drive does. It
+  prints a warning and keeps the rows.
+- Photos with an EXIF orientation are turned upright before OCR. Photos that
+  are already indexed need one `lq index --full-reindex`.
+- Very tall, narrow images are no longer upscaled past what Tesseract accepts,
+  which could exhaust memory and abort the whole run.
+- `lq watch` follows folders that are renamed, moved in, or moved out.
+- Searches such as `invoice AND` or `"invoice" bar-baz` no longer fail with an
+  FTS5 syntax error.
+- On Linux, images with non-UTF-8 names are no longer indexed on one run and
+  deleted on the next.
+
 ## [0.1.2] - 2026-12-20
 
 Fixes for `lq doctor` and `lq lang` on machines with distro-packaged Tesseract.
