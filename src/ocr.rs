@@ -23,7 +23,8 @@
 use std::path::Path;
 
 use image::imageops::FilterType;
-use image::{DynamicImage, GrayImage, RgbImage};
+use image::metadata::Orientation;
+use image::{DynamicImage, GrayImage, ImageDecoder, RgbImage};
 
 /// Three-value OCR result. The cases must never collapse (frozen contract).
 ///
@@ -144,6 +145,11 @@ const MAX_DECODE_DIMENSION: u32 = 32_768;
 /// dimension cap above is set as well.
 const MAX_DECODE_ALLOC: u64 = 512 * 1024 * 1024;
 
+/// Longest side Tesseract accepts. It rejects anything above `INT16_MAX` with
+/// "Image too large", so scaling past it can only turn a readable image into a
+/// failed one.
+const MAX_OCR_SIDE: u64 = i16::MAX as u64;
+
 /// Apply the preprocess pipeline into `out`. Returns the dimensions of the
 /// row-major 8-bit grayscale pixels now in `out`, ready to hand straight to
 /// `tess::recognize`.
@@ -200,11 +206,19 @@ fn preprocess_into(img: DynamicImage, out: &mut Vec<u8>) -> (u32, u32) {
 /// Decide the resize target and filter, or `None` when the width is in the
 /// no-resize band `[MIN_WIDTH, MAX_WIDTH]`. New height is truncated toward zero
 /// to match Pillow's `int(height * ratio)`.
+///
+/// A narrow image so tall that upscaling would push it past `MAX_OCR_SIDE` is
+/// left at its own size. Besides being unreadable to Tesseract, the scaled copy
+/// is unbounded: a tiny 10x32768 file asks for about 14 GB, and a failed
+/// allocation aborts the process, which `catch_unwind` cannot stop.
 fn resize_target(width: u32, height: u32) -> Option<(u32, u32, FilterType)> {
     if width < MIN_WIDTH {
         // BICUBIC upscale. Pillow `Image.Resampling.BICUBIC` is close to CatmullRom.
-        let nh = ((height as u64 * UPSCALE_WIDTH as u64) / width as u64) as u32;
-        Some((UPSCALE_WIDTH, nh.max(1), FilterType::CatmullRom))
+        let nh = (height as u64 * UPSCALE_WIDTH as u64) / width as u64;
+        if nh > MAX_OCR_SIDE {
+            return None;
+        }
+        Some((UPSCALE_WIDTH, (nh as u32).max(1), FilterType::CatmullRom))
     } else if width > MAX_WIDTH {
         // LANCZOS downscale. Pillow `Image.Resampling.LANCZOS` is close to Lanczos3.
         let nh = ((height as u64 * MAX_WIDTH as u64) / width as u64) as u32;
@@ -385,6 +399,29 @@ fn decode_limits() -> image::Limits {
     limits
 }
 
+/// Decode an image and turn it the way its EXIF orientation says to view it.
+///
+/// Phones store portrait photos sideways plus an orientation tag, and Tesseract
+/// reads sideways text as nothing or as noise. `None` means it could not be
+/// decoded within the limits. A missing or malformed tag is not a decode error:
+/// the pixels are fine, so they are used as stored.
+fn decode(path: &Path) -> Option<DynamicImage> {
+    let mut reader = image::ImageReader::open(path)
+        .and_then(|r| r.with_guessed_format())
+        .ok()?;
+    reader.limits(decode_limits());
+    let mut decoder = reader.into_decoder().ok()?;
+    // `ImageReader::decode` checks the output buffer against `max_alloc`.
+    // `into_decoder`, the only way to reach the orientation, does not.
+    if decoder.total_bytes() > MAX_DECODE_ALLOC {
+        return None;
+    }
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let mut img = DynamicImage::from_decoder(decoder).ok()?;
+    img.apply_orientation(orientation);
+    Some(img)
+}
+
 /// Wall time in seconds for each stage of one `extract_text` call.
 ///
 /// Exists so the Amdahl question (*how much of an image's cost is the
@@ -515,15 +552,8 @@ pub fn extract_text_timed_with_engine(
 ) -> (Ocr, StageTimings) {
     let mut t = StageTimings::default();
     let t0 = std::time::Instant::now();
-    let img = match image::ImageReader::open(image_path).and_then(|r| r.with_guessed_format()) {
-        Ok(mut reader) => {
-            reader.limits(decode_limits());
-            match reader.decode() {
-                Ok(img) => img,
-                Err(_) => return (Ocr::Failed, t),
-            }
-        }
-        Err(_) => return (Ocr::Failed, t),
+    let Some(img) = decode(image_path) else {
+        return (Ocr::Failed, t);
     };
     let t1 = std::time::Instant::now();
     t.decode = (t1 - t0).as_secs_f64();
@@ -688,6 +718,42 @@ mod tests {
         assert_eq!(w, UPSCALE_WIDTH);
         // int(200 * 1200 / 500) == 480
         assert_eq!(h, 480);
+    }
+
+    #[test]
+    fn resize_target_never_scales_past_what_tesseract_accepts() {
+        assert_eq!(resize_target(10, 32_768), None);
+        assert_eq!(resize_target(1, u32::MAX), None);
+        assert_eq!(resize_target(600, 20_000), None);
+        let (_, h, _) = resize_target(600, 16_383).unwrap();
+        assert_eq!(h, 32_766);
+    }
+
+    #[test]
+    fn decode_applies_the_exif_orientation() {
+        use image::ImageEncoder as _;
+
+        // Minimal little-endian TIFF block: one IFD entry, tag 0x0112
+        // (Orientation), type SHORT, count 1, value 6 (rotate 90 clockwise).
+        let exif = [
+            b'I', b'I', 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0,
+            0,
+        ];
+        // Left pixel black, right pixel white. Turned clockwise, left is on top.
+        let mut encoded = Vec::new();
+        let mut encoder = image::codecs::png::PngEncoder::new(&mut encoded);
+        encoder.set_exif_metadata(exif.to_vec()).unwrap();
+        encoder
+            .write_image(&[0, 255], 2, 1, image::ExtendedColorType::L8)
+            .unwrap();
+        let path = std::env::temp_dir().join(format!("lq-exif-{}.png", std::process::id()));
+        std::fs::write(&path, &encoded).unwrap();
+        let img = decode(&path);
+        std::fs::remove_file(&path).unwrap();
+
+        let img = img.unwrap().into_luma8();
+        assert_eq!(img.dimensions(), (1, 2));
+        assert_eq!(img.into_raw(), [0, 255]);
     }
 
     #[test]

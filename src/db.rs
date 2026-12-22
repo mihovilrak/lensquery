@@ -676,30 +676,87 @@ pub fn compact(conn: &Connection) -> Result<CompactStats, DbError> {
     })
 }
 
-/// Sanitize input for FTS5 MATCH. Pass through explicit phrases.
+/// Every stored path strictly below the folder `dir`, on disk or not.
 ///
-/// Balanced quotes = intentional phrase query, passed through. An unbalanced
-/// quote would crash the FTS5 parser. Strip and sanitize like any other input.
+/// A range over the unique index on `path` instead of `LIKE`, which would need
+/// `%` and `_` in folder names escaped and, being case-insensitive, could not
+/// use that index.
+pub(crate) fn paths_under(conn: &Connection, dir: &str) -> Result<Vec<String>, DbError> {
+    // Everything starting with `dir` + separator sorts between that string and
+    // the one ending in the next character up.
+    let sep = std::path::MAIN_SEPARATOR;
+    let next = char::from(sep as u8 + 1);
+    let mut stmt = conn.prepare("SELECT path FROM files WHERE path > ?1 AND path < ?2")?;
+    let rows = stmt.query_map([format!("{dir}{sep}"), format!("{dir}{next}")], |r| {
+        r.get(0)
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Sanitize input for FTS5 MATCH, keeping explicit phrases as phrases.
+///
+/// Balanced quotes are an intentional phrase query: each quoted part is
+/// re-emitted as one phrase, optionally with the `*` prefix operator right
+/// after it. Everything outside the quotes is sanitized word by word like any
+/// other input, because a phrase in one place says nothing about whether the
+/// rest is valid FTS5 syntax. An unbalanced quote would crash the FTS5 parser,
+/// so it is treated as whitespace.
+///
 /// FTS5 barewords allow only alphanumerics, so every token containing any
-/// non-alphanumeric character is quoted, except a trailing `*` (see
-/// `is_bareword`).
+/// other character is quoted, except a trailing `*`. The uppercase operators
+/// `AND`, `OR` and `NOT` are quoted too (see `is_bareword`).
 pub fn build_fts5_query(raw: &str) -> String {
-    if raw.contains('"') && raw.matches('"').count().is_multiple_of(2) {
-        return raw.to_string();
-    }
-    // Unbalanced (or no) quotes: `replace` is a no-op when none are present.
-    let cleaned = raw.replace('"', " ");
-    cleaned
-        .split_whitespace()
-        .map(|t| {
-            if is_bareword(t) {
-                t.to_string()
-            } else {
-                format!("\"{t}\"")
+    let mut terms = Vec::new();
+    if raw.matches('"').count().is_multiple_of(2) {
+        // Splitting on a balanced number of quotes alternates outside, inside,
+        // outside, ... and always starts and ends outside.
+        let mut after_phrase = false;
+        for (i, part) in raw.split('"').enumerate() {
+            if i % 2 == 1 {
+                after_phrase = !part.trim().is_empty();
+                if after_phrase {
+                    terms.push(format!("\"{part}\""));
+                }
+                continue;
             }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+            let prefix_rest = part
+                .strip_prefix('*')
+                .filter(|rest| after_phrase && !rest.starts_with(|c: char| !c.is_whitespace()));
+            if let (Some(_), Some(phrase)) = (prefix_rest, terms.last_mut()) {
+                phrase.push('*');
+            }
+            let loose = prefix_rest.unwrap_or(part);
+            terms.extend(loose.split_whitespace().map(sanitize_word));
+        }
+    } else {
+        let cleaned = raw.replace('"', " ");
+        terms.extend(cleaned.split_whitespace().map(sanitize_word));
+    }
+    if terms.is_empty() {
+        // An empty MATCH is a syntax error. An empty phrase matches nothing.
+        return "\"\"".to_string();
+    }
+    terms.join(" ")
+}
+
+/// Quote one whitespace-free, quote-free token unless it is safe bare.
+fn sanitize_word(token: &str) -> String {
+    if is_bareword(token) {
+        return token.to_string();
+    }
+    // `AND*` is a prefix search for a word that happens to spell an operator.
+    // The `*` has to stay outside the quotes to keep meaning "prefix".
+    match token.strip_suffix('*') {
+        Some(stem) if is_operator(stem) => format!("\"{stem}\"*"),
+        _ => format!("\"{token}\""),
+    }
+}
+
+/// True for the words the FTS5 parser reads as boolean operators. They are
+/// case-sensitive: lowercase `and` is an ordinary term. `NEAR` is not here
+/// because it is only special directly before a `(`, which is always quoted.
+fn is_operator(token: &str) -> bool {
+    matches!(token, "AND" | "OR" | "NOT")
 }
 
 /// True if `token` can go to MATCH unquoted.
@@ -709,16 +766,16 @@ pub fn build_fts5_query(raw: &str) -> String {
 /// tokenizer drops the `*`, and the prefix search silently becomes an
 /// exact-term search that returns nothing at all whenever the stem is not itself
 /// a word. The rest of the token must still be entirely alphanumeric, so this
-/// cannot open a quote, start a column filter, or introduce a boolean operator.
+/// cannot open a quote or start a column filter. Boolean operators are the one
+/// kind of syntax made only of letters, so they are excluded by name: `invoice
+/// AND` is text somebody typed or pasted, not half of an expression.
 ///
 /// This is the allowlist half of the sanitizer, so widen it only with a test:
 /// anything that gets through here reaches the FTS5 query parser as syntax
 /// rather than as text.
 fn is_bareword(token: &str) -> bool {
-    let Some(stem) = token.strip_suffix('*') else {
-        return token.chars().all(char::is_alphanumeric);
-    };
-    !stem.is_empty() && stem.chars().all(char::is_alphanumeric)
+    let stem = token.strip_suffix('*').unwrap_or(token);
+    !stem.is_empty() && !is_operator(stem) && stem.chars().all(char::is_alphanumeric)
 }
 
 #[cfg(test)]
@@ -1211,6 +1268,87 @@ mod tests {
         assert_eq!(build_fts5_query("da*na*"), "\"da*na*\"");
         assert_eq!(build_fts5_query("*"), "\"*\"");
         assert_eq!(build_fts5_query("a.b*"), "\"a.b*\"");
+    }
+
+    #[test]
+    fn paths_under_a_folder_excludes_its_lookalike_siblings() {
+        let c = conn();
+        let join = |parts: &[&str]| parts.join(std::path::MAIN_SEPARATOR_STR);
+        let inside = [
+            join(&["r", "a_b", "1.png"]),
+            join(&["r", "a_b", "c", "2.png"]),
+        ];
+        let outside = [
+            join(&["r", "a_b.png"]),
+            join(&["r", "a_b2", "3.png"]),
+            join(&["r", "axb", "4.png"]),
+            join(&["r", "A_B", "5.png"]),
+        ];
+        for path in inside.iter().chain(&outside) {
+            upsert_file(&c, path, 1.0, NOW, "t", None).unwrap();
+        }
+        let mut got = paths_under(&c, &join(&["r", "a_b"])).unwrap();
+        got.sort();
+        assert_eq!(got, inside);
+    }
+
+    #[test]
+    fn boolean_operators_are_searched_for_as_words() {
+        assert_eq!(build_fts5_query("invoice AND"), "invoice \"AND\"");
+        assert_eq!(build_fts5_query("NOT invoice"), "\"NOT\" invoice");
+        assert_eq!(build_fts5_query("cats OR dogs"), "cats \"OR\" dogs");
+        assert_eq!(build_fts5_query("AND*"), "\"AND\"*");
+        assert_eq!(build_fts5_query("and or not"), "and or not");
+    }
+
+    #[test]
+    fn words_next_to_a_phrase_are_still_sanitized() {
+        assert_eq!(
+            build_fts5_query("\"invoice\" bar-baz"),
+            "\"invoice\" \"bar-baz\""
+        );
+        assert_eq!(
+            build_fts5_query("foo\"bar baz\"NOT"),
+            "foo \"bar baz\" \"NOT\""
+        );
+        assert_eq!(build_fts5_query("\"exact phr\"*"), "\"exact phr\"*");
+        assert_eq!(build_fts5_query("\"exact\" *"), "\"exact\" \"*\"");
+        assert_eq!(build_fts5_query("\"\" foo"), "foo");
+        assert_eq!(build_fts5_query("\"\""), "\"\"");
+    }
+
+    #[test]
+    fn no_ordinary_query_is_an_fts5_syntax_error() {
+        let c = conn();
+        for raw in [
+            "invoice AND",
+            "NOT invoice",
+            "OR",
+            "AND*",
+            "a NOT NOT b",
+            "NEAR",
+            "NEAR(a b)",
+            "NEAR (a b)",
+            "\"invoice\" bar-baz",
+            "\"a\"\"b\"",
+            "\"a\"*b",
+            "\"a b\"*",
+            "\"a\" * (",
+            "\"\"",
+            "\"\"*",
+            "\" \"",
+            "\"--\" x:y",
+            "{a} : ^b",
+            "",
+        ] {
+            for got in [
+                search_standard(&c, raw, 10),
+                search_substring(&c, raw, 10),
+                search_fuzzy(&c, raw, 10, None),
+            ] {
+                assert!(got.is_ok(), "{raw:?}: {:?}", got.err());
+            }
+        }
     }
 
     #[test]

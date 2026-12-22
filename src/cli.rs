@@ -203,6 +203,12 @@ struct IndexArgs {
     /// Re-OCR every file even if mtime is unchanged.
     #[arg(long = "full-reindex")]
     full_reindex: bool,
+    /// Also forget images that are gone when DIRECTORY has no images left.
+    ///
+    /// Normally a directory without any images keeps its index entries, because
+    /// that is also what an unplugged drive or unmounted share looks like.
+    #[arg(long = "prune-empty", conflicts_with = "dry_run")]
+    prune_empty: bool,
     /// Report what this run would do (image counts and an estimated time)
     /// and exit without OCRing or writing anything.
     ///
@@ -459,6 +465,7 @@ fn cmd_index(cfg: &config::Config, args: IndexArgs) -> anyhow::Result<ExitCode> 
 
     let opts = indexer::IndexOptions {
         full_reindex: args.full_reindex,
+        prune_empty: args.prune_empty,
         lang: &effective_lang,
         workers: effective_workers,
         min_conf: effective_min_conf,
@@ -607,6 +614,7 @@ fn cmd_watch(cfg: &config::Config, args: WatchArgs) -> anyhow::Result<ExitCode> 
 
     let opts = indexer::IndexOptions {
         full_reindex: false,
+        prune_empty: false,
         lang: &effective_lang,
         workers: effective_workers,
         min_conf: effective_min_conf,
@@ -1606,6 +1614,9 @@ fn new_progress_bar() -> indicatif::ProgressBar {
 /// Open `path` with the OS default handler. Best-effort: a failure is reported
 /// to stderr but does not change the exit code (the search already succeeded).
 fn open_path(path: &Path) {
+    #[cfg(windows)]
+    let result = shell_open(path);
+    #[cfg(not(windows))]
     let result = open_command(path).spawn().map(|_| ());
 
     if let Err(e) = result {
@@ -1614,20 +1625,78 @@ fn open_path(path: &Path) {
 }
 
 /// Build the platform opener command separately so CI can verify every arm.
+#[cfg(not(windows))]
 fn open_command(path: &Path) -> std::process::Command {
-    #[cfg(windows)]
-    let mut command = {
-        let mut command = std::process::Command::new("cmd");
-        command.args(["/C", "start", ""]);
-        command
-    };
     #[cfg(target_os = "macos")]
     let mut command = std::process::Command::new("open");
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(not(target_os = "macos"))]
     let mut command = std::process::Command::new("xdg-open");
 
     command.arg(path);
     command
+}
+
+/// Open `path` through the Windows shell API.
+///
+/// Not `cmd /C start`: `cmd` parses its command line again, `&`, `^` and `%`
+/// are legal in file names, and Rust only quotes an argument that contains a
+/// space. An image called `a&calc.png` would run `calc`. `ShellExecuteW` takes
+/// the path as data and no command line exists to be parsed.
+#[cfg(windows)]
+fn shell_open(path: &Path) -> std::io::Result<()> {
+    use std::ffi::c_void;
+    use std::ptr::{null, null_mut};
+
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn ShellExecuteW(
+            hwnd: *mut c_void,
+            operation: *const u16,
+            file: *const u16,
+            parameters: *const u16,
+            directory: *const u16,
+            show: i32,
+        ) -> *mut c_void;
+    }
+    const SW_SHOWNORMAL: i32 = 1;
+
+    let file = wide_null(path.as_os_str())?;
+    let verb = wide_null("open".as_ref())?;
+    // SAFETY: `file` and `verb` are NUL-terminated UTF-16 buffers that outlive
+    // the call, and every other pointer is documented as optional.
+    let code = unsafe {
+        ShellExecuteW(
+            null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        )
+    } as usize;
+    // The return value is an integer dressed up as a handle for 16-bit
+    // compatibility. Anything above 32 is success.
+    if code > 32 {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!(
+            "ShellExecuteW failed with code {code}"
+        )))
+    }
+}
+
+/// UTF-16 with a terminating NUL. An embedded NUL is an error, since the API
+/// would silently open whatever the truncated path names.
+#[cfg(windows)]
+fn wide_null(s: &std::ffi::OsStr) -> std::io::Result<Vec<u16>> {
+    use std::os::windows::ffi::OsStrExt as _;
+
+    let mut wide: Vec<u16> = s.encode_wide().collect();
+    if wide.contains(&0) {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    wide.push(0);
+    Ok(wide)
 }
 
 #[cfg(test)]
@@ -1638,23 +1707,29 @@ mod tests {
 
     const NOW: &str = "2026-08-16T10:00:00Z";
 
+    #[cfg(windows)]
+    #[test]
+    fn shell_metacharacters_in_a_path_are_passed_through_as_data() {
+        let name = "a&calc^%PATH%.png";
+        let wide = wide_null(name.as_ref()).unwrap();
+        let (nul, text) = wide.split_last().unwrap();
+        assert_eq!(*nul, 0);
+        assert_eq!(String::from_utf16(text).unwrap(), name);
+        assert!(wide_null("a\0b.png".as_ref()).is_err());
+    }
+
+    #[cfg(not(windows))]
     #[test]
     fn open_command_uses_the_platform_handler() {
         let path = Path::new("image with spaces.png");
         let command = open_command(path);
-        #[cfg(windows)]
-        {
-            assert_eq!(command.get_program(), "cmd");
-            let args: Vec<_> = command.get_args().collect();
-            assert_eq!(args, ["/C", "start", "", "image with spaces.png"]);
-        }
         #[cfg(target_os = "macos")]
         {
             assert_eq!(command.get_program(), "open");
             let args: Vec<_> = command.get_args().collect();
             assert_eq!(args, ["image with spaces.png"]);
         }
-        #[cfg(all(unix, not(target_os = "macos")))]
+        #[cfg(not(target_os = "macos"))]
         {
             assert_eq!(command.get_program(), "xdg-open");
             let args: Vec<_> = command.get_args().collect();
